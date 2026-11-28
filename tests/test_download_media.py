@@ -695,7 +695,7 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
         real_wait_for = asyncio.wait_for
 
         async def fake_wait_for(awaitable, timeout=None):
-            if timeout == 8:
+            if timeout == 12:
                 # close coroutine to avoid warning
                 if asyncio.iscoroutine(awaitable):
                     awaitable.close()
@@ -739,7 +739,7 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
 
         async def fake_wait_for(awaitable, timeout=None):
             # STORY_FIRST_TIMEOUT indown attempt
-            if timeout == 8:
+            if timeout == 12:
                 if asyncio.iscoroutine(awaitable):
                     awaitable.close()
                 raise asyncio.TimeoutError
@@ -1189,7 +1189,7 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
 
         def mf(folder, _m):
             call_count["n"] += 1
-            if call_count["n"] <= 2:
+            if call_count["n"] == 1:
                 return []
             return [p for p in folder.rglob("*.mp4") if p.is_file()]
 
@@ -1408,3 +1408,97 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.download.media_files", return_value=[]):
             with self.assertRaises(DownloadError):
                 await download_media(link, tmp, 1000, on_file=on_file)
+
+    async def test_highlight_probe_false_branches(self):
+        from media_bot.download import download_media
+        link = PostLink("instagram", "https://www.instagram.com/stories/highlights/1/", None)
+        tmp = make_tmp(self)
+        src = tmp / "indownio"
+        src.mkdir()
+        (src / "a.mp4").write_bytes(b"v")
+        hl_cache = SimpleNamespace(get=lambda *a, **k: None, copy_to=lambda *a, **k: None, singleflight_start=AsyncMock(return_value=(True, None)), singleflight_finish=AsyncMock(), put=AsyncMock())
+        # 817->821: inside lock, allowed becomes True
+        consumes = iter([(False, 100), (True, 0), (True, 0), (True, 0)])
+        bucket = SimpleNamespace(try_consume=lambda: next(consumes, (True, 0)), wait_seconds=lambda: 100, mark_exhausted=lambda: 60)
+        highlights = SimpleNamespace(enabled=True, cache=hl_cache, user_quota=None, bucket=bucket, probe_lock=asyncio.Lock())
+
+        async def exec_provider(name, _link, target, _max, *a):
+            target.mkdir(parents=True, exist_ok=True)
+            if name == "indown":
+                return 1, "no media"
+            (target / "a.mp4").write_bytes(b"v")
+            return 0, ""
+
+        with patch("media_bot.download.ensure_free_disk"), \
+             patch("media_bot.download.MEDIA_CACHE", SimpleNamespace(enabled=False)), \
+             patch("media_bot.download.HIGHLIGHTS", highlights), \
+             patch("media_bot.download.highlight_id", return_value="1"), \
+             patch("media_bot.download.highlight_post_link", return_value=None), \
+             patch("media_bot.download.METRICS.record_winner"), \
+             patch("media_bot.download.METRICS.record"), \
+             patch("media_bot.download.BREAKERS.allow", return_value=True), \
+             patch("media_bot.download.BREAKERS.success"), \
+             patch("media_bot.download.BREAKERS.neutral"), \
+             patch("media_bot.download.BREAKERS.failure", return_value=None), \
+             patch("media_bot.download.BREAKERS.abandon"), \
+             patch("media_bot.download.provider_memory.preferred", AsyncMock(return_value=None)), \
+             patch("media_bot.download.provider_memory.ranked", AsyncMock(side_effect=lambda _p, names: list(names))), \
+             patch("media_bot.download.provider_memory.hedge_seconds", return_value=0), \
+             patch("media_bot.download.provider_memory.remember"), \
+             patch("media_bot.download.provider_memory.forget"), \
+             patch("media_bot.download._execute_provider", side_effect=exec_provider), \
+             patch("media_bot.download.media_files", side_effect=lambda folder, _m: [p for p in folder.rglob("*.mp4") if p.is_file()]):
+            files, provider = await download_media(link, tmp, 1000)
+        self.assertEqual(provider, "indownio")
+
+    async def test_highlight_more_branches(self):
+        from media_bot.download import download_media
+        link = PostLink("instagram", "https://www.instagram.com/stories/highlights/1/", None)
+
+        # 819->821: wait > 300 inside lock
+        tmp = make_tmp(self)
+        src = tmp / "indownio"
+        src.mkdir()
+        (src / "a.mp4").write_bytes(b"v")
+        hl_cache = SimpleNamespace(get=lambda *a, **k: None, copy_to=lambda *a, **k: None, singleflight_start=AsyncMock(return_value=(True, None)), singleflight_finish=AsyncMock(), put=AsyncMock())
+        consumes = iter([(False, 100), (False, 400), (True, 0), (True, 0)])
+        bucket = SimpleNamespace(try_consume=lambda: next(consumes, (True, 0)), wait_seconds=lambda: 400, mark_exhausted=lambda: 60)
+        highlights = SimpleNamespace(enabled=True, cache=hl_cache, user_quota=None, bucket=bucket, probe_lock=asyncio.Lock())
+
+        async def exec_provider(name, _link, target, _max, *a):
+            target.mkdir(parents=True, exist_ok=True)
+            if name == "indown":
+                return 1, "no media"
+            (target / "a.mp4").write_bytes(b"v")
+            return 0, ""
+
+        patches = [
+            patch("media_bot.download.ensure_free_disk"),
+            patch("media_bot.download.MEDIA_CACHE", SimpleNamespace(enabled=False)),
+            patch("media_bot.download.HIGHLIGHTS", highlights),
+            patch("media_bot.download.highlight_id", return_value="1"),
+            patch("media_bot.download.highlight_post_link", return_value=None),
+            patch("media_bot.download.METRICS.record_winner"),
+            patch("media_bot.download.METRICS.record"),
+            patch("media_bot.download.BREAKERS.allow", return_value=True),
+            patch("media_bot.download.BREAKERS.success"),
+            patch("media_bot.download.BREAKERS.neutral"),
+            patch("media_bot.download.BREAKERS.failure", return_value=None),
+            patch("media_bot.download.BREAKERS.abandon"),
+            patch("media_bot.download.provider_memory.preferred", AsyncMock(return_value=None)),
+            patch("media_bot.download.provider_memory.ranked", AsyncMock(side_effect=lambda _p, names: list(names))),
+            patch("media_bot.download.provider_memory.hedge_seconds", return_value=0),
+            patch("media_bot.download.provider_memory.remember"),
+            patch("media_bot.download.provider_memory.forget"),
+            patch("media_bot.download._execute_provider", side_effect=exec_provider),
+            patch("media_bot.download.media_files", side_effect=lambda folder, _m: [p for p in folder.rglob("*.mp4") if p.is_file()]),
+        ]
+        for p in patches:
+            p.start()
+        try:
+            with self.assertRaises(DownloadError) as ctx:
+                await download_media(link, tmp, 1000)
+            self.assertIn("kota", str(ctx.exception).lower())
+        finally:
+            for p in patches:
+                p.stop()
