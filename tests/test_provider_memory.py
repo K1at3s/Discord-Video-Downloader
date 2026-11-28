@@ -48,6 +48,15 @@ class ProviderMemoryTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"PROVIDER_HEDGE_SECONDS": ""}):
             self.assertEqual(provider_memory.hedge_seconds(5.0), 5.0)
 
+    def test_cached_and_p95_zero(self):
+        provider_memory.remember("k", "v")
+        self.assertEqual(provider_memory.cached("k"), "v")
+        with patch.dict(os.environ, {"PROVIDER_HEDGE_SECONDS": ""}):
+            with patch.object(METRICS, "p95_ms", return_value=0):
+                self.assertEqual(provider_memory.hedge_seconds(7.0, platform="x", provider="y"), 7.0)
+            with patch.object(METRICS, "p95_ms", return_value=5000):
+                self.assertEqual(provider_memory.hedge_seconds(7.0, platform="x", provider="y"), 6.0)
+
 
 class ProviderVariantTests(unittest.TestCase):
     def test_variants(self):

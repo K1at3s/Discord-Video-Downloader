@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -59,3 +60,9 @@ class UserQuotaTests(unittest.TestCase):
         self.assertEqual(summary["daily"], 3)
         self.assertEqual(summary["hourly_limit"], 3)
         self.assertEqual(quota.summary(NOW + 3600)["hourly"], 0)
+
+    def test_aclaim_and_daily_only_remaining(self):
+        quota = UserQuota(self.path, daily_limit=2)
+        d = asyncio.run(quota.aclaim(1, NOW))
+        self.assertTrue(d.allowed)
+        self.assertEqual(d.remaining, 1)
