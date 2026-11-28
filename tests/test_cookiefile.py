@@ -25,3 +25,23 @@ class CookieFileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_cookie_report_and_warning(self):
+        from media_bot.cookiefile import cookie_report, cookie_warning
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cookies.txt"
+            path.write_text(
+                "# Netscape HTTP Cookie File\n"
+                "\n"
+                "#HttpOnly_.instagram.com\tTRUE\t/\tTRUE\t0\tcsrf\tabc\n"
+                ".instagram.com\tTRUE\t/\tTRUE\tnotanint\tsessionid\tdef\n"
+                ".instagram.com\tTRUE\t/\tTRUE\t9999999999\tmid\tghi\n"
+            )
+            report = cookie_report(path)
+            self.assertEqual(report["total"], 3)
+            self.assertEqual(report["session"], 2)
+
+            # empty netscape
+            empty = Path(folder) / "empty.txt"
+            empty.write_text("# Netscape HTTP Cookie File\n# comment\n")
+            self.assertEqual(cookie_warning(empty), "COOKIE_FILE boş görünüyor.")

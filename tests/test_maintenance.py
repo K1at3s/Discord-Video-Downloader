@@ -60,3 +60,12 @@ class MaintenanceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_save_oserror_is_logged(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "maintenance.json"
+            m = Maintenance()
+            m.configure(path)
+            with patch.object(Path, "write_text", side_effect=OSError("disk")):
+                m.set(True)  # should not raise
+            self.assertTrue(m.active)
