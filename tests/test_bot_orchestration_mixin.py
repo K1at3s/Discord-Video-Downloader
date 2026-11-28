@@ -390,3 +390,49 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
+
+    async def test_orchestration_remaining_branches(self):
+        bot = FakeBot()
+        # 28: channel not in channel_ids
+        bot.channel_ids = {999}
+        msg = make_message("hello")
+        with patch("media_bot.bot.find_links", return_value=[]):
+            await bot.on_message(msg)
+        bot._reply.assert_not_awaited()
+
+        # 100: auto_thread
+        bot = FakeBot()
+        bot._auto_thread_message = AsyncMock(side_effect=lambda m, _links: m)
+        link = PostLink("x", "https://x.com/i/status/1", "1")
+        msg = make_message("https://x.com/u/status/1", author_id=2)
+        with patch("media_bot.bot.find_links", return_value=[link]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+             patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+             patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+            await bot.on_message(msg)
+        bot._auto_thread_message.assert_awaited()
+
+        # 112-114, 121-122, 126-127: on_wait/status edit/reply exceptions
+        bot = FakeBot()
+        status = SimpleNamespace(edit=AsyncMock(side_effect=discord.HTTPException(SimpleNamespace(status=500, reason="x"), "x")), delete=AsyncMock())
+        bot._reply = AsyncMock(side_effect=[status, discord.HTTPException(SimpleNamespace(status=500, reason="x"), "x")])
+        def slot(_uid, on_wait):
+            class CM:
+                async def __aenter__(self_inner):
+                    await on_wait()
+                    return self_inner
+                async def __aexit__(self_inner, *_a):
+                    return False
+            return CM()
+        bot.job_slots.slot = slot
+        bot._handle_link = AsyncMock(return_value=("success", []))
+        msg = make_message("https://x.com/u/status/1", author_id=2)
+        with patch("media_bot.bot.find_links", return_value=[link]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+             patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+             patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+            await bot.on_message(msg)
