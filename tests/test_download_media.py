@@ -1064,7 +1064,7 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.download.provider_memory.hedge_seconds", return_value=0), \
              patch("media_bot.download.provider_memory.remember"), \
              patch("media_bot.download.provider_memory.forget") as forget, \
-             patch("media_bot.download._execute_provider", AsyncMock(side_effect=RuntimeError("boom"))), \
+             patch("media_bot.download._execute_provider", AsyncMock(side_effect=TimeoutError("connection timed out"))), \
              patch("media_bot.download.media_files", return_value=[]):
             with self.assertRaises(DownloadError):
                 await download_media(link, tmp, 1000)
@@ -1162,3 +1162,55 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(DownloadError) as ctx:
                 await download_media(link, tmp, 1000)
         self.assertEqual(str(ctx.exception), "Bu gönderiden medya alınamadı. Gönderi silinmiş/özel olabilir veya sağlayıcılar geçici olarak yanıt vermiyor olabilir.")
+
+    async def test_partial_stream_fallback_to_winner_dir(self):
+        from media_bot.download import download_media
+        link = PostLink("reddit", "https://www.reddit.com/r/a/comments/abc123/c", "abc123")
+        tmp2 = make_tmp(self)
+        emitted = []
+
+        async def on_file(files):
+            emitted.extend(list(files))
+
+        async def exec_provider(name, _link, target, _max, *a):
+            target.mkdir(parents=True, exist_ok=True)
+            f = target / "a.mp4"
+            f.write_bytes(b"video")
+            await asyncio.sleep(1.5)
+            for p in list(emitted):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+            (target / "b.mp4").write_bytes(b"video2")
+            return 1, "fail"
+
+        call_count = {"n": 0}
+
+        def mf(folder, _m):
+            call_count["n"] += 1
+            if call_count["n"] <= 2:
+                return []
+            return [p for p in folder.rglob("*.mp4") if p.is_file()]
+
+        with patch("media_bot.download.ensure_free_disk"), \
+             patch("media_bot.download.MEDIA_CACHE", SimpleNamespace(enabled=False)), \
+             patch("media_bot.download.HIGHLIGHTS", SimpleNamespace(enabled=False, cache=None)), \
+             patch("media_bot.download.highlight_id", return_value=None), \
+             patch("media_bot.download.highlight_post_link", return_value=None), \
+             patch("media_bot.download.METRICS.record_winner"), \
+             patch("media_bot.download.METRICS.record"), \
+             patch("media_bot.download.BREAKERS.allow", return_value=True), \
+             patch("media_bot.download.BREAKERS.success"), \
+             patch("media_bot.download.BREAKERS.neutral"), \
+             patch("media_bot.download.BREAKERS.failure", return_value=None), \
+             patch("media_bot.download.BREAKERS.abandon"), \
+             patch("media_bot.download.provider_memory.preferred", AsyncMock(return_value=None)), \
+             patch("media_bot.download.provider_memory.ranked", AsyncMock(side_effect=lambda _p, names: list(names[:1]))), \
+             patch("media_bot.download.provider_memory.hedge_seconds", return_value=0), \
+             patch("media_bot.download.provider_memory.remember"), \
+             patch("media_bot.download.provider_memory.forget"), \
+             patch("media_bot.download._execute_provider", side_effect=exec_provider), \
+             patch("media_bot.download.media_files", side_effect=mf):
+            files, provider = await download_media(link, tmp2, 1000, on_file=on_file)
+        self.assertTrue(files)
