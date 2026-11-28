@@ -224,3 +224,29 @@ class RunAndProviderWrapperTests(unittest.IsolatedAsyncioTestCase):
             code, err = await _run(["x"], timeout=10, folder=tmp, max_total_bytes=10)
         self.assertEqual(code, -1)
         self.assertIn("sınır", err.lower())
+
+    async def test_run_cancelled_kills_proc(self):
+        from media_bot.download import _run
+        import asyncio as aio
+
+        class Proc:
+            returncode = None
+            killed = False
+            async def communicate(self):
+                try:
+                    await aio.sleep(10)
+                except aio.CancelledError:
+                    self.returncode = -9
+                    raise
+                return b"", b""
+            def kill(self):
+                self.killed = True
+
+        proc = Proc()
+        with patch("media_bot.download.asyncio.create_subprocess_exec", AsyncMock(return_value=proc)):
+            task = aio.create_task(_run(["x"], timeout=10))
+            await aio.sleep(0.05)
+            task.cancel()
+            with self.assertRaises(aio.CancelledError):
+                await task
+        self.assertTrue(proc.killed)
