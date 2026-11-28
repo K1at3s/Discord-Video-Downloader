@@ -436,3 +436,34 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
+
+    async def test_orchestration_remaining_branches2(self):
+        link = PostLink("x", "https://x.com/i/status/1", "1")
+        # 123->128: status_notice exists but no edit attr
+        bot = FakeBot()
+        status = SimpleNamespace(delete=AsyncMock())  # no edit
+        bot._reply = AsyncMock(return_value=status)
+        bot._handle_link = AsyncMock(return_value=("success", []))
+        msg = make_message("https://x.com/u/status/1", author_id=2)
+        with patch("media_bot.bot.find_links", return_value=[link]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+             patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+             patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+            await bot.on_message(msg)
+
+        # 289->296: parallel edit success
+        bot = FakeBot()
+        status = SimpleNamespace(edit=AsyncMock(), delete=AsyncMock())
+        bot._reply = AsyncMock(return_value=status)
+        bot._handle_link = AsyncMock(return_value=("success", []))
+        msg = make_message("https://x.com/u/status/1 https://x.com/u/status/2", author_id=2)
+        with patch("media_bot.bot.find_links", return_value=[link, link]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+             patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+             patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+            await bot.on_message(msg)
+        status.edit.assert_awaited()
