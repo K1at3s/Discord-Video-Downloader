@@ -80,6 +80,17 @@ class SizesTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(await _head_size(FakeClient([]), "ftp://example.com/a.mp4"))
 
+        # redirect loop exhaustion
+        redirects = [FakeResponse(302, {"location": f"https://example.com/{i}.mp4"}, redirect=True) for i in range(4)]
+        client = FakeClient(redirects)
+        self.assertIsNone(await _head_size(client, "https://example.com/a.mp4"))
+
+    async def test_estimate_urls_max_urls_break(self):
+        fake = FakeClient([FakeResponse(200, {"content-length": "10"})])
+        with patch("media_bot.sizes.shared_client", return_value=fake):
+            total = await estimate_urls_bytes(["https://a/1", "https://a/2", "https://a/3"], max_urls=1)
+        self.assertEqual(total, 10)
+
     async def test_estimate_urls_bytes(self):
         fake = FakeClient([FakeResponse(200, {"content-length": "10"}), FakeResponse(200, {"content-length": "20"})])
         with patch("media_bot.sizes.shared_client", return_value=fake):

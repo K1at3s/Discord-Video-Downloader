@@ -71,6 +71,14 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                 await _command("ffprobe", timeout=1)
         self.assertTrue(processes[0].killed)
 
+    async def test_cancelled_kills_process_and_reraises(self):
+        import asyncio
+        runner, _calls, processes = fake_exec(probe=(0, b""), probe_exc=asyncio.CancelledError())
+        with patch("media_bot.video_fit.asyncio.create_subprocess_exec", new=runner):
+            with self.assertRaises(asyncio.CancelledError):
+                await _command("ffprobe", timeout=1)
+        self.assertTrue(processes[0].killed)
+
 
 class FitVideoTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_and_empty_sources_are_rejected(self):
