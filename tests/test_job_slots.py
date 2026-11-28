@@ -75,3 +75,27 @@ class JobSlotsTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    async def test_total_lock_announces_wait(self):
+        slots = JobSlots(asyncio.Semaphore(1))
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def holder():
+            async with slots.slot(1, lambda: asyncio.sleep(0)):
+                started.set()
+                await release.wait()
+
+        t = asyncio.create_task(holder())
+        await started.wait()
+        queued = []
+        async def on_wait():
+            queued.append(True)
+        # user 2: user lock not locked, but total is locked -> hits 38-40
+        t2 = asyncio.create_task(slots.slot(2, on_wait).__aenter__())
+        await asyncio.sleep(0.05)
+        self.assertTrue(queued)
+        release.set()
+        await t
+        t2.cancel()
+        await asyncio.gather(t2, return_exceptions=True)
