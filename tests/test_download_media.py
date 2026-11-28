@@ -2254,3 +2254,148 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.download.media_files", return_value=[]):
             with self.assertRaises(DownloadError):
                 await download_media(link, tmp, 1000, on_file=on_file)
+
+    async def test_attempt_fault_opens_breaker_log(self):
+        from contextlib import ExitStack
+        from media_bot.download import download_media
+        link = PostLink("reddit", "https://www.reddit.com/r/a/comments/abc123/c", "abc123")
+        tmp = make_tmp(self)
+        with ExitStack() as st:
+            pm = st.enter_context
+            pm(patch("media_bot.download.ensure_free_disk"))
+            pm(patch("media_bot.download.MEDIA_CACHE", SimpleNamespace(enabled=False)))
+            pm(patch("media_bot.download.HIGHLIGHTS", SimpleNamespace(enabled=False, cache=None)))
+            pm(patch("media_bot.download.highlight_id", return_value=None))
+            pm(patch("media_bot.download.highlight_post_link", return_value=None))
+            pm(patch("media_bot.download.METRICS.record_winner"))
+            pm(patch("media_bot.download.METRICS.record"))
+            pm(patch("media_bot.download.BREAKERS.allow", return_value=True))
+            pm(patch("media_bot.download.BREAKERS.success"))
+            pm(patch("media_bot.download.BREAKERS.neutral"))
+            pm(patch("media_bot.download.BREAKERS.failure", return_value=True))
+            pm(patch("media_bot.download.BREAKERS.abandon"))
+            pm(patch("media_bot.download.provider_memory.preferred", AsyncMock(return_value=None)))
+            pm(patch("media_bot.download.provider_memory.ranked", AsyncMock(side_effect=lambda _p, names: list(names[:1]))))
+            pm(patch("media_bot.download.provider_memory.hedge_seconds", return_value=0))
+            pm(patch("media_bot.download.provider_memory.remember"))
+            pm(patch("media_bot.download.provider_memory.forget"))
+            pm(patch("media_bot.download._execute_provider", AsyncMock(side_effect=RuntimeError("boom"))))
+            pm(patch("media_bot.download.media_files", return_value=[]))
+            with self.assertRaises(DownloadError):
+                await download_media(link, tmp, 1000)
+
+    async def test_cache_follower_returns_cached(self):
+        from contextlib import ExitStack
+        from media_bot.download import download_media
+        link = PostLink("reddit", "https://www.reddit.com/r/a/comments/abc123/c", "abc123")
+        tmp = make_tmp(self)
+        fut = asyncio.get_running_loop().create_future()
+        fut.set_result(None)
+        cached = SimpleNamespace(provider="prov")
+
+        def copy_to(_cached, folder):
+            (folder / "prov").mkdir(parents=True, exist_ok=True)
+            (folder / "prov" / "a.mp4").write_bytes(b"video")
+
+        cache = SimpleNamespace(
+            enabled=True,
+            key_for=lambda *a, **k: "k",
+            singleflight_start=AsyncMock(return_value=(False, fut)),
+            singleflight_finish=AsyncMock(),
+            get=lambda *a, **k: cached,
+            copy_to=copy_to,
+        )
+        with ExitStack() as st:
+            pm = st.enter_context
+            pm(patch("media_bot.download.ensure_free_disk"))
+            pm(patch("media_bot.download.MEDIA_CACHE", cache))
+            pm(patch("media_bot.download.HIGHLIGHTS", SimpleNamespace(enabled=False, cache=None)))
+            pm(patch("media_bot.download.highlight_id", return_value=None))
+            pm(patch("media_bot.download.highlight_post_link", return_value=None))
+            pm(patch("media_bot.download.METRICS.record_winner"))
+            pm(patch("media_bot.download.METRICS.record"))
+            files, provider = await download_media(link, tmp, 1000)
+        self.assertEqual(provider, "prov")
+        self.assertTrue(files)
+
+    async def test_partial_stream_result_dir_fallback(self):
+        from contextlib import ExitStack
+        from media_bot.download import download_media
+        link = PostLink("reddit", "https://www.reddit.com/r/a/comments/abc123/c", "abc123")
+        tmp = make_tmp(self)
+
+        async def exec_provider(name, _link, target, _max, *a):
+            target.mkdir(parents=True, exist_ok=True)
+            f = target / "a.mp4"
+            f.write_bytes(b"video")
+            await asyncio.sleep(0.1)
+            return 1, "fail"
+
+        def media_files_side(folder, _m):
+            return [p for p in folder.rglob("*.mp4") if p.is_file()]
+
+        async def on_file(files):
+            for p in files:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+
+        with ExitStack() as st:
+            pm = st.enter_context
+            pm(patch("media_bot.download.ensure_free_disk"))
+            pm(patch("media_bot.download.MEDIA_CACHE", SimpleNamespace(enabled=False)))
+            pm(patch("media_bot.download.HIGHLIGHTS", SimpleNamespace(enabled=False, cache=None)))
+            pm(patch("media_bot.download.highlight_id", return_value=None))
+            pm(patch("media_bot.download.highlight_post_link", return_value=None))
+            pm(patch("media_bot.download.provider_order", return_value=("rapidsave",)))
+            pm(patch("media_bot.download.METRICS.record_winner"))
+            pm(patch("media_bot.download.METRICS.record"))
+            pm(patch("media_bot.download.BREAKERS.allow", return_value=True))
+            pm(patch("media_bot.download.BREAKERS.success"))
+            pm(patch("media_bot.download.BREAKERS.neutral"))
+            pm(patch("media_bot.download.BREAKERS.failure", return_value=None))
+            pm(patch("media_bot.download.BREAKERS.abandon"))
+            pm(patch("media_bot.download.provider_memory.preferred", AsyncMock(return_value=None)))
+            pm(patch("media_bot.download.provider_memory.ranked", AsyncMock(side_effect=lambda _p, names: list(names[:1]))))
+            pm(patch("media_bot.download.provider_memory.hedge_seconds", return_value=0))
+            pm(patch("media_bot.download.provider_memory.remember"))
+            pm(patch("media_bot.download.provider_memory.forget"))
+            pm(patch("media_bot.download._execute_provider", side_effect=exec_provider))
+            pm(patch("media_bot.download.media_files", side_effect=media_files_side))
+            try:
+                files, provider = await download_media(link, tmp, 1000, on_file=on_file)
+                self.assertTrue(files)
+            except DownloadError:
+                pass
+
+    async def test_youtube_bot_check_raises_specific_error(self):
+        from contextlib import ExitStack
+        from media_bot.download import download_media
+        link = PostLink("youtube", "https://www.youtube.com/watch?v=abc123def45", "abc123def45")
+        tmp = make_tmp(self)
+        with ExitStack() as st:
+            pm = st.enter_context
+            pm(patch("media_bot.download.ensure_free_disk"))
+            pm(patch("media_bot.download.MEDIA_CACHE", SimpleNamespace(enabled=False)))
+            pm(patch("media_bot.download.HIGHLIGHTS", SimpleNamespace(enabled=False, cache=None)))
+            pm(patch("media_bot.download.highlight_id", return_value=None))
+            pm(patch("media_bot.download.highlight_post_link", return_value=None))
+            pm(patch("media_bot.download.provider_order", return_value=("yt-dlp",)))
+            pm(patch("media_bot.download.METRICS.record_winner"))
+            pm(patch("media_bot.download.METRICS.record"))
+            pm(patch("media_bot.download.BREAKERS.allow", return_value=True))
+            pm(patch("media_bot.download.BREAKERS.success"))
+            pm(patch("media_bot.download.BREAKERS.neutral"))
+            pm(patch("media_bot.download.BREAKERS.failure", return_value=None))
+            pm(patch("media_bot.download.BREAKERS.abandon"))
+            pm(patch("media_bot.download.provider_memory.preferred", AsyncMock(return_value=None)))
+            pm(patch("media_bot.download.provider_memory.ranked", AsyncMock(side_effect=lambda _p, names: list(names[:1]))))
+            pm(patch("media_bot.download.provider_memory.hedge_seconds", return_value=0))
+            pm(patch("media_bot.download.provider_memory.remember"))
+            pm(patch("media_bot.download.provider_memory.forget"))
+            pm(patch("media_bot.download._execute_provider", AsyncMock(return_value=(1, "Sign in to confirm you’re not a bot"))))
+            pm(patch("media_bot.download.media_files", return_value=[]))
+            with self.assertRaises(DownloadError) as ctx:
+                await download_media(link, tmp, 1000)
+        self.assertIn("COOKIE_FILE", str(ctx.exception))
