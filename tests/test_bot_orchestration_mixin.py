@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -219,3 +220,173 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
         with patch("media_bot.bot.find_links", return_value=[link, link]), patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), patch("media_bot.bot.i18n.t", side_effect=lambda k,*a,**kw:k), patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot2.on_message(msg2)
         self.assertEqual(bot2._handle_link.await_count, 2)
+
+    async def test_orchestration_edge_branches(self):
+        bot = FakeBot()
+        bot._reply = AsyncMock(return_value=SimpleNamespace(edit=AsyncMock(), delete=AsyncMock()))
+        # cooldown deny
+        bot.command_cooldowns = SimpleNamespace(allow=lambda _uid: False)
+        msg = make_message("!yardim", author_id=2)
+        with patch("media_bot.bot_orchestration_mixin.i18n.locale_for_message", return_value="tr"):
+            await bot.on_message(msg)
+        bot._reply.assert_not_awaited()
+
+        # owner-only commands for non-owner
+        for cmd in ["!logtemizle", "!hatalar", "!cachetemizle", "!bakim"]:
+            bot = FakeBot()
+            bot.owner_id = 1
+            msg = make_message(cmd, author_id=2)
+            with patch("media_bot.bot_orchestration_mixin.i18n.locale_for_message", return_value="tr"):
+                await bot.on_message(msg)
+            self.assertIn("sahibine", bot._reply.await_args.args[1].lower())
+
+        # no links -> return
+        bot = FakeBot()
+        msg = make_message("hello there")
+        with patch("media_bot.bot.find_links", return_value=[]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"):
+            await bot.on_message(msg)
+        bot._reply.assert_not_awaited()
+
+    async def test_process_link_branches(self):
+        link = PostLink("x", "https://x.com/i/status/1", "1")
+
+        def base_bot():
+            bot = FakeBot()
+            bot._reply = AsyncMock(return_value=SimpleNamespace(edit=AsyncMock(), delete=AsyncMock(), request_id=None))
+            return bot
+
+        # user quota exception -> logged, continues
+        bot = base_bot()
+        bot.user_quota = SimpleNamespace(aclaim=AsyncMock(side_effect=RuntimeError("boom")))
+        bot._handle_link = AsyncMock(return_value=("success", []))
+        msg = make_message("https://x.com/u/status/1", author_id=2)
+        with patch("media_bot.bot.find_links", return_value=[link]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+             patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+             patch("media_bot.bot.i18n.quota_message", return_value="q"), \
+             patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+            await bot.on_message(msg)
+        bot._handle_link.assert_awaited()
+
+        # guild quota exception
+        bot = base_bot()
+        bot.guild_quota = SimpleNamespace(aclaim=AsyncMock(side_effect=RuntimeError("boom")))
+        bot._handle_link = AsyncMock(return_value=("success", []))
+        msg = make_message("https://x.com/u/status/1", author_id=2)
+        with patch("media_bot.bot.find_links", return_value=[link]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+             patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+             patch("media_bot.bot.i18n.quota_message", return_value="q"), \
+             patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+            await bot.on_message(msg)
+        bot._handle_link.assert_awaited()
+
+        # result tuple variants
+        for result in [("success", [Path("a")], 123), ("success", [Path("a")], SimpleNamespace(request_id=None), 456), ("pending", []), "skipped", None, 42]:
+            bot = base_bot()
+            bot._handle_link = AsyncMock(return_value=result)
+            msg = make_message("https://x.com/u/status/1", author_id=2)
+            with patch("media_bot.bot.find_links", return_value=[link]), \
+                 patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+                 patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+                 patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+                 patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+                 patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+                await bot.on_message(msg)
+
+        # CancelledError
+        bot = base_bot()
+        bot._handle_link = AsyncMock(side_effect=asyncio.CancelledError())
+        msg = make_message("https://x.com/u/status/1", author_id=2)
+        with patch("media_bot.bot.find_links", return_value=[link]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+             patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+             patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+            with self.assertRaises(asyncio.CancelledError):
+                await bot.on_message(msg)
+
+    async def test_more_orchestration_branches(self):
+        link = PostLink("x", "https://x.com/i/status/1", "1")
+
+        # generic HTTPException (not too large)
+        bot = FakeBot()
+        resp = SimpleNamespace(status=500, reason="err")
+        bot._handle_link = AsyncMock(side_effect=discord.HTTPException(resp, "server error"))
+        msg = make_message("https://x.com/u/status/1", author_id=2)
+        with patch("media_bot.bot.find_links", return_value=[link]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+             patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+             patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+            await bot.on_message(msg)
+
+        # retry reply raises HTTPException -> swallowed
+        bot = FakeBot()
+        bot._reply = AsyncMock(side_effect=[SimpleNamespace(edit=AsyncMock(), delete=AsyncMock()), discord.HTTPException(SimpleNamespace(status=500, reason="x"), "x"), SimpleNamespace(edit=AsyncMock(), delete=AsyncMock())])
+        bot._handle_link = AsyncMock(return_value=("failure", []))
+        msg = make_message("https://x.com/u/status/1", author_id=2)
+        with patch("media_bot.bot.find_links", return_value=[link]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+             patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+             patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+            await bot.on_message(msg)
+
+        # attach_cancel_view: status_message None
+        bot = FakeBot()
+        res = await OrchestrationMixin._attach_cancel_view(bot, None, make_message(), "tr")
+        self.assertIsNone(res)
+
+        # attach_cancel_view: edit raises
+        status = SimpleNamespace(edit=AsyncMock(side_effect=discord.HTTPException(SimpleNamespace(status=500, reason="x"), "x")))
+        res = await OrchestrationMixin._attach_cancel_view(bot, status, make_message(), "tr")
+        self.assertIsNone(res)
+
+        # _reply_once: settings.get raises, falls back to True
+        bot = FakeBot()
+        bot._reply_once = OrchestrationMixin._reply_once.__get__(bot, FakeBot)
+        msg = make_message()
+        with patch("media_bot.bot_orchestration_mixin.SETTINGS.get", side_effect=RuntimeError("boom")):
+            await bot._reply_once(msg, "hi")
+        msg.reply.assert_awaited()
+
+        # _reply_once: send is None -> fallback to reply
+        bot = FakeBot()
+        bot._reply_once = OrchestrationMixin._reply_once.__get__(bot, FakeBot)
+        msg = make_message()
+        msg.guild = None
+        msg.channel = SimpleNamespace(send=None)
+        await bot._reply_once(msg, "hi", as_reply=False)
+        msg.reply.assert_awaited()
+
+        # _reply shrunk empty -> raise
+        bot = FakeBot()
+        bot._reply = OrchestrationMixin._reply.__get__(bot, FakeBot)
+        bot._reply_once = AsyncMock(side_effect=discord.HTTPException(SimpleNamespace(status=413, reason="too large"), "too large"))
+        bot._fit_attachments = AsyncMock(return_value=[])
+        msg = make_message()
+        with self.assertRaises(discord.HTTPException):
+            await bot._reply(msg, "x", files=[Path("a")])
+
+        # parallel links: status edit/delete exceptions swallowed
+        bot = FakeBot()
+        status = SimpleNamespace(edit=AsyncMock(side_effect=discord.HTTPException(SimpleNamespace(status=500, reason="x"), "x")), delete=AsyncMock(side_effect=discord.HTTPException(SimpleNamespace(status=500, reason="x"), "x")))
+        bot._reply = AsyncMock(return_value=status)
+        bot._handle_link = AsyncMock(return_value=("success", []))
+        msg = make_message("https://x.com/u/status/1 https://x.com/u/status/2", author_id=2)
+        with patch("media_bot.bot.find_links", return_value=[link, link]), \
+             patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
+             patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
+             patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
+             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+            await bot.on_message(msg)
