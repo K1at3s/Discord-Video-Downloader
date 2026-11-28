@@ -2178,3 +2178,4 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
             files, provider = await download_media(link, tmp, 1000)
         self.assertTrue(files)
         hl_cache.put.assert_not_awaited()
+
