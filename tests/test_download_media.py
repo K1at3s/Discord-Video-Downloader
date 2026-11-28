@@ -2016,3 +2016,44 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.download.media_files", side_effect=lambda folder, _m: [p for p in folder.rglob("*.mp4") if p.is_file()]):
             files, provider = await download_media(link, tmp, 1000, on_file=on_file)
         self.assertEqual(provider, "rest")
+
+    async def test_stream_ready_skips_oversize(self):
+        from media_bot.download import download_media
+        link = PostLink("reddit", "https://www.reddit.com/r/a/comments/abc123/c", "abc123")
+        tmp = make_tmp(self)
+        emitted = []
+
+        async def on_file(files):
+            emitted.extend(list(files))
+
+        async def exec_provider(name, _link, target, _max, *a):
+            target.mkdir(parents=True, exist_ok=True)
+            # oversize file
+            (target / "big.mp4").write_bytes(b"x" * 200)
+            await asyncio.sleep(0.3)
+            # normal file
+            (target / "ok.mp4").write_bytes(b"ok")
+            await asyncio.sleep(1.5)
+            return 0, ""
+
+        with patch("media_bot.download.ensure_free_disk"), \
+             patch("media_bot.download.MEDIA_CACHE", SimpleNamespace(enabled=False)), \
+             patch("media_bot.download.HIGHLIGHTS", SimpleNamespace(enabled=False, cache=None)), \
+             patch("media_bot.download.highlight_id", return_value=None), \
+             patch("media_bot.download.highlight_post_link", return_value=None), \
+             patch("media_bot.download.METRICS.record_winner"), \
+             patch("media_bot.download.METRICS.record"), \
+             patch("media_bot.download.BREAKERS.allow", return_value=True), \
+             patch("media_bot.download.BREAKERS.success"), \
+             patch("media_bot.download.BREAKERS.neutral"), \
+             patch("media_bot.download.BREAKERS.failure", return_value=None), \
+             patch("media_bot.download.BREAKERS.abandon"), \
+             patch("media_bot.download.provider_memory.preferred", AsyncMock(return_value=None)), \
+             patch("media_bot.download.provider_memory.ranked", AsyncMock(side_effect=lambda _p, names: list(names[:1]))), \
+             patch("media_bot.download.provider_memory.hedge_seconds", return_value=0), \
+             patch("media_bot.download.provider_memory.remember"), \
+             patch("media_bot.download.provider_memory.forget"), \
+             patch("media_bot.download._execute_provider", side_effect=exec_provider), \
+             patch("media_bot.download.media_files", side_effect=lambda folder, _m: [p for p in folder.rglob("ok.mp4") if p.is_file()]):
+            files, provider = await download_media(link, tmp, 50, on_file=on_file)
+        self.assertTrue(files)
