@@ -34,3 +34,16 @@ class CancelViewTests(unittest.IsolatedAsyncioTestCase):
         interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
         await view.cancel(interaction)
         interaction.response.send_message.assert_awaited()
+    async def test_button_callback_and_edit_exception(self):
+        from media_bot.cancel_view import CancelButton, CancelView
+        task = asyncio.create_task(asyncio.sleep(60))
+        self.addCleanup(task.cancel)
+        view = CancelView(task=task, owner_id=10, locale="tr")
+        # button callback
+        import discord
+        interaction = SimpleNamespace(user=SimpleNamespace(id=10), response=SimpleNamespace(send_message=AsyncMock(), defer=AsyncMock()), message=SimpleNamespace(edit=AsyncMock(side_effect=discord.HTTPException(SimpleNamespace(status=500, reason="x"), "x"))))
+        # call through button
+        button = view.children[0]
+        self.assertIsInstance(button, CancelButton)
+        await button.callback(interaction)
+        self.assertTrue(view.cancelled)
