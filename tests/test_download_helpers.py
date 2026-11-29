@@ -272,3 +272,83 @@ class RunAndProviderWrapperTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(code, 0)
             cmd = run.call_args[0][0]
             self.assertIn("-C", cmd)
+
+    async def test_run_cancelled_after_process_done(self):
+        from media_bot.download import _run
+        import asyncio as aio
+
+        class Proc:
+            returncode = 0
+            killed = False
+            async def communicate(self):
+                return b"", b"done"
+            def kill(self):
+                self.killed = True
+
+        # simulate cancellation path where returncode already set: 123->125
+        proc = Proc()
+        async def fake_wait_for(awaitable, timeout=None):
+            # cancel the task during wait
+            raise aio.CancelledError()
+
+        with patch("media_bot.download.asyncio.create_subprocess_exec", AsyncMock(return_value=proc)), \
+             patch("media_bot.download.asyncio.wait_for", side_effect=fake_wait_for), \
+             patch("media_bot.download.asyncio.shield", side_effect=lambda x: x):
+            with self.assertRaises(aio.CancelledError):
+                await _run(["x"], timeout=10)
+        self.assertFalse(proc.killed)
+
+    async def test_run_size_check_oserror(self):
+        from media_bot.download import _run
+        import asyncio as aio
+        import tempfile
+
+        class Proc:
+            returncode = None
+            async def communicate(self):
+                await aio.sleep(1.5)
+                self.returncode = 0
+                return b"", b""
+            def kill(self):
+                self.returncode = -9
+
+        proc = Proc()
+        folder = Path(tempfile.mkdtemp())
+        (folder / "f.bin").write_bytes(b"x")
+
+        real_rglob = Path.rglob
+        def bad_rglob(self, pattern):
+            if self == folder:
+                raise OSError("boom")
+            return real_rglob(self, pattern)
+
+        with patch("media_bot.download.asyncio.create_subprocess_exec", AsyncMock(return_value=proc)), \
+             patch.object(Path, "rglob", bad_rglob):
+            code, err = await _run(["x"], timeout=5, folder=folder, max_total_bytes=10)
+        # should complete (OSError caught -> total=0), not hit size limit
+        self.assertEqual(code, 0)
+
+    async def test_run_size_limit_exceeded(self):
+        from media_bot.download import _run
+        import asyncio as aio
+        import tempfile
+
+        class Proc:
+            returncode = None
+            killed = False
+            async def communicate(self):
+                await aio.sleep(10)
+                return b"", b""
+            def kill(self):
+                self.killed = True
+                self.returncode = -9
+
+        proc = Proc()
+        folder = Path(tempfile.mkdtemp())
+        (folder / "big.bin").write_bytes(b"x" * 200)
+
+        with patch("media_bot.download.asyncio.create_subprocess_exec", AsyncMock(return_value=proc)):
+            code, err = await _run(["x"], timeout=10, folder=folder, max_total_bytes=10)
+        self.assertEqual(code, -1)
+        self.assertIn("sınırı", err)
+        self.assertTrue(proc.killed)
