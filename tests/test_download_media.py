@@ -2400,3 +2400,79 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(DownloadError) as ctx:
                 await download_media(link, tmp, 1000)
         self.assertIn("COOKIE_FILE", str(ctx.exception))
+
+    async def test_cache_store_duplicate_and_no_src_dir(self):
+        from contextlib import ExitStack
+        from unittest.mock import MagicMock
+        from media_bot.download import download_media
+        link = PostLink("reddit", "https://www.reddit.com/r/a/comments/abc123/c", "abc123")
+        tmp = make_tmp(self)
+        f = tmp / "a.mp4"
+        f.write_bytes(b"video")
+        cache = SimpleNamespace(
+            enabled=True,
+            key_for=lambda *a, **k: "k",
+            singleflight_start=AsyncMock(return_value=(True, None)),
+            singleflight_finish=AsyncMock(),
+            get=lambda *a, **k: None,
+            copy_to=lambda *a, **k: None,
+            put=MagicMock(),
+        )
+        with ExitStack() as st:
+            pm = st.enter_context
+            pm(patch("media_bot.download.ensure_free_disk"))
+            pm(patch("media_bot.download.MEDIA_CACHE", cache))
+            pm(patch("media_bot.download.HIGHLIGHTS", SimpleNamespace(enabled=False, cache=None)))
+            pm(patch("media_bot.download.highlight_id", return_value=None))
+            pm(patch("media_bot.download.highlight_post_link", return_value=None))
+            pm(patch("media_bot.download.METRICS.record_winner"))
+            pm(patch("media_bot.download.METRICS.record"))
+            pm(patch("media_bot.download.BREAKERS.allow", return_value=True))
+            pm(patch("media_bot.download.BREAKERS.success"))
+            pm(patch("media_bot.download.BREAKERS.neutral"))
+            pm(patch("media_bot.download.BREAKERS.failure", return_value=None))
+            pm(patch("media_bot.download.BREAKERS.abandon"))
+            pm(patch("media_bot.download.provider_memory.preferred", AsyncMock(return_value=None)))
+            pm(patch("media_bot.download.provider_memory.ranked", AsyncMock(side_effect=lambda _p, names: list(names[:1]))))
+            pm(patch("media_bot.download.provider_memory.hedge_seconds", return_value=0))
+            pm(patch("media_bot.download.provider_memory.remember"))
+            pm(patch("media_bot.download.provider_memory.forget"))
+            pm(patch("media_bot.download._execute_provider", AsyncMock(return_value=(0, ""))))
+            # return same file twice -> duplicate key branch 530; no provider subdir -> 519->521
+            pm(patch("media_bot.download.media_files", return_value=[f, f]))
+            files, provider = await download_media(link, tmp, 1000)
+        self.assertTrue(files)
+        cache.put.assert_called_once()
+
+    async def test_highlight_follower_returns_cached(self):
+        from contextlib import ExitStack
+        from media_bot.download import download_media
+        link = PostLink("instagram", "https://www.instagram.com/stories/highlights/1/", None)
+        tmp = make_tmp(self)
+        fut = asyncio.get_running_loop().create_future()
+        fut.set_result(None)
+        cached = SimpleNamespace(provider="indownio")
+        def copy_to(_cached, folder):
+            (folder / "indownio").mkdir(parents=True, exist_ok=True)
+            (folder / "indownio" / "a.mp4").write_bytes(b"video")
+        hl_cache = SimpleNamespace(
+            get=lambda *a, **k: cached,
+            copy_to=copy_to,
+            singleflight_start=AsyncMock(return_value=(False, fut)),
+            singleflight_finish=AsyncMock(),
+            put=AsyncMock(),
+        )
+        bucket = SimpleNamespace(try_consume=lambda: (True, 0), wait_seconds=lambda: 60, mark_exhausted=lambda: 60)
+        highlights = SimpleNamespace(enabled=True, cache=hl_cache, user_quota=None, bucket=bucket, probe_lock=asyncio.Lock())
+        with ExitStack() as st:
+            pm = st.enter_context
+            pm(patch("media_bot.download.ensure_free_disk"))
+            pm(patch("media_bot.download.MEDIA_CACHE", SimpleNamespace(enabled=False)))
+            pm(patch("media_bot.download.HIGHLIGHTS", highlights))
+            pm(patch("media_bot.download.highlight_id", return_value="1"))
+            pm(patch("media_bot.download.highlight_post_link", return_value=None))
+            pm(patch("media_bot.download.METRICS.record_winner"))
+            pm(patch("media_bot.download.METRICS.record"))
+            files, provider = await download_media(link, tmp, 1000)
+        self.assertEqual(provider, "indownio")
+        self.assertTrue(files)
