@@ -250,3 +250,25 @@ class RunAndProviderWrapperTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(aio.CancelledError):
                 await task
         self.assertTrue(proc.killed)
+
+    async def test_instaloader_and_gallery_rs_with_cookie(self):
+        from media_bot.download import _instaloader, _gallery_rs
+        from media_bot.links import PostLink
+        import tempfile
+        from pathlib import Path
+        tmp = Path(tempfile.mkdtemp())
+        jar = tmp / "cookies.txt"
+        jar.write_text("# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t0\ta\tb\n")
+        link = PostLink("instagram", "https://www.instagram.com/p/abc123/", "abc123")
+        with patch("media_bot.download._run", AsyncMock(return_value=(0, ""))) as run:
+            code, _ = await _instaloader(link, tmp, 1000, jar)
+            self.assertEqual(code, 0)
+            cmd = run.call_args[0][0]
+            self.assertIn("--cookiefile", cmd)
+        exe = tmp / "gallery-rs.exe"
+        exe.write_bytes(b"")
+        with patch("media_bot.download._run", AsyncMock(return_value=(0, ""))) as run:
+            code, _ = await _gallery_rs(link, tmp, 1000, jar, exe)
+            self.assertEqual(code, 0)
+            cmd = run.call_args[0][0]
+            self.assertIn("-C", cmd)

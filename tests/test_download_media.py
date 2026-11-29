@@ -2274,6 +2274,7 @@ class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
             pm(patch("media_bot.download.BREAKERS.neutral"))
             pm(patch("media_bot.download.BREAKERS.failure", return_value=True))
             pm(patch("media_bot.download.BREAKERS.abandon"))
+            pm(patch("media_bot.download.provider_fault", return_value=True))
             pm(patch("media_bot.download.provider_memory.preferred", AsyncMock(return_value=None)))
             pm(patch("media_bot.download.provider_memory.ranked", AsyncMock(side_effect=lambda _p, names: list(names[:1]))))
             pm(patch("media_bot.download.provider_memory.hedge_seconds", return_value=0))
