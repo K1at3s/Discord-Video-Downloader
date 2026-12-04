@@ -386,7 +386,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                             prev = stream_progress.get(name, (0, 0.0))
                             if total_bytes >= prev[0]:
                                 stream_progress[name] = (max(total_bytes, prev[0]), time.monotonic())
-                        await asyncio.sleep(0.4)
+                        await asyncio.sleep(0.25)
                 except BaseException:
                     if not exec_task.done():
                         exec_task.cancel()
@@ -545,7 +545,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
         key = f"{link.platform}:{variant}" if variant else link.platform
         preferred = await provider_memory.preferred(key, link.platform, variant)
         ordered = await provider_memory.ranked(link.platform, names)
-        grace = await asyncio.to_thread(provider_memory.hedge_seconds, 6.0,
+        grace = await asyncio.to_thread(provider_memory.hedge_seconds, 4.0,
                                         platform=link.platform, provider=preferred)
         do_stream = on_file is not None if stream is None else (stream and on_file is not None)
         if not do_stream:
@@ -682,11 +682,11 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
             # stable file yet (e.g. large single video), give it a bit more time
             # before hedging to avoid duplicate work.
             extra_waited = 0.0
-            while extra_waited < 12.0 and stream_claim["winner"] != priority:
+            while extra_waited < 8.0 and stream_claim["winner"] != priority:
                 _, last = stream_progress.get(priority, (0, 0.0))
-                if not last or (time.monotonic() - last) > 4.0:
+                if not last or (time.monotonic() - last) > 3.0:
                     break
-                step = min(3.0, 12.0 - extra_waited)
+                step = min(2.0, 8.0 - extra_waited)
                 done, _ = await asyncio.wait({primary}, timeout=step)
                 if primary in done:
                     try:

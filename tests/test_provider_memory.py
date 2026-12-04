@@ -44,7 +44,7 @@ class ProviderMemoryTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"PROVIDER_HEDGE_SECONDS": "0"}):
             self.assertEqual(provider_memory.hedge_seconds(), 0.0)
         with patch.dict(os.environ, {"PROVIDER_HEDGE_SECONDS": "nonsense"}):
-            self.assertEqual(provider_memory.hedge_seconds(), 8.0)
+            self.assertEqual(provider_memory.hedge_seconds(), 5.0)
         with patch.dict(os.environ, {"PROVIDER_HEDGE_SECONDS": ""}):
             self.assertEqual(provider_memory.hedge_seconds(5.0), 5.0)
 
