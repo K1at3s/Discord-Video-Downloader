@@ -24,6 +24,7 @@ from .limits import attachment_batches
 from .metadata_fallback import Preview
 from .progress import ProgressReporter
 from .reddit_post import RedditPost
+from .retry_view import RetryView
 from .youtube_view import YoutubeChoiceView
 
 LOG = logging.getLogger("media_bot.bot")
@@ -355,6 +356,7 @@ class LinkHandlersMixin:
                                 message,
                                 user_message(str(error) if error else "no media", locale,
                                              platform=link.platform.upper()),
+                                view=RetryView(bot=self, source_message=message, link=link),
                             )
                         return "failure", [], None, 0
 
