@@ -270,7 +270,7 @@ class OrchestrationMixin:
                         )
                         if pending_target is not None and record_id:
                             pending_target.request_id = record_id
-                    if outcome == "failure" and detail not in {"forbidden", "cancelled"}:
+                    if outcome == "failure" and detail == "exception":
                         try:
                             await self._reply(
                                 message,

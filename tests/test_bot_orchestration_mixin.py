@@ -183,15 +183,25 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
             await bot.on_message(msg)
         bot._reply.assert_awaited()
 
-        # failure adds retry view, forbidden/http/exception
-        for exc, expected in [(discord.Forbidden(SimpleNamespace(status=403, reason="f"), "f"), "forbidden"), (discord.HTTPException(SimpleNamespace(status=413, reason="big"), "big"), "http:413"), (RuntimeError("boom"), "exception")]:
+        # failure handling: only unhandled exception gets retry hint (handlers already reply on normal failures)
+        cases = [
+            (discord.Forbidden(SimpleNamespace(status=403, reason="f"), "f"), "forbidden", False),
+            (discord.HTTPException(SimpleNamespace(status=413, reason="big"), "big"), "http:413", False),
+            (RuntimeError("boom"), "exception", True),
+        ]
+        for exc, expected, expect_retry in cases:
             bot = FakeBot()
             bot.job_slots.slot = slot
             bot._handle_link = AsyncMock(side_effect=exc)
             msg = make_message("https://x.com/u/status/1", author_id=2)
             with patch("media_bot.bot.find_links", return_value=[link]), patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), patch("media_bot.bot.i18n.t", side_effect=lambda k,*a,**kw:k), patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=settings), patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")), patch("media_bot.bot_orchestration_mixin.RetryView", return_value=SimpleNamespace()):
                 await bot.on_message(msg)
-            self.assertTrue(bot._reply.await_count >= 1)
+            if expect_retry:
+                self.assertTrue(bot._reply.await_count >= 1)
+            else:
+                # no duplicate retry hint; handler/orchestration already handled silently
+                retry_calls = [c for c in bot._reply.await_args_list if c.args and c.args[1] == "retry_hint"]
+                self.assertEqual(retry_calls, [])
 
 
 
