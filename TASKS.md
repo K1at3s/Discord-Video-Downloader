@@ -198,3 +198,39 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
 ## Sıradaki paketler
 
 - [⏸️] Docker/Compose paketleme (Cobalt + bot + ffmpeg tek komut). **Gelecekte değerlendirilecek.**
+
+## İndirme hızı TODO (yarın)
+
+- [ ] **Metrik bazlı otomatik tuning (öncelik 1)**
+  - `provider_metrics` p95/başarı oranına göre: başarısızlığı yüksek sağlayıcıyı platformda sona at; p95'i kötü olanı daha geç hedge et / erken kes.
+  - TikTok/IG için "fast lane" (direct/web) vs "slow lane" (yt-dlp/gallery-dl) ayrımı.
+
+- [ ] **Erken eleme / skip kuralları**
+  - URL+platform pattern’ine göre boşuna denemeleri kes (TikTok `/photo/` -> yt-dlp skip yapıldı; benzerleri eklenecek).
+  - Reddit `gifv`/image hostlarında gereksiz yt-dlp; Threads short link çözülemiyorsa sadece çözebilen sağlayıcılar; IG story/highlight dışı postlarda story-only provider’ları denememe.
+
+- [ ] **Sağlayıcı bazlı hard fail-fast / cooldown**
+  - `cobalt 400/401/404`, `tiktokio 301/404`, `unsupported platform` gibi kalıcı hatalarda aynı oturumda tekrar denemeyi kes + circuit breaker/cooldown süresini uzat.
+  - Web sağlayıcılarında DNS/TLS/connect/read timeout’larını ayrı ve daha sıkı tut.
+
+- [ ] **yt-dlp/gallery-dl çağrı maliyetini düşürmek**
+  - yt-dlp: format seçimini daralt (`-S res,ext:mp4:m4a`), gerekmedikçe `--no-write-info-json`/playlist kapatma; gereksiz metadata yazımını azalt.
+  - gallery-dl: sadece gerekli extractor/option’lar; büyük albümlerde `--range`/limit daha erken.
+  - (Büyük refactor) Windows’ta her deneme yeni Python process’i; kalıcı worker/pool değerlendir.
+
+- [ ] **Network/indirme yolu**
+  - `direct_providers` / web indirmelerde HEAD veya küçük range probe ile 404/private/oversize erken tespiti.
+  - Büyük dosyada Discord limitine göre en küçük/uygun kaliteyi daha erken seç (IG/Reddit/X).
+  - Host bazlı retry politikası / connection reuse ayarları.
+
+- [ ] **Bot/UX tarafında algılanan hız**
+  - İndirme sırasında “hangi sağlayıcı deneniyor / cache hit / sıra” gibi kısa durum güncellemesi (debug/owner modu).
+  - Retry/başarısızlıkta neden kodunu (`private/login_required/unsupported/no_media`) metrik özetine çıkar.
+
+- [ ] **Yapılandırma/ortam (kod dışı)**
+  - Cobalt self-hosted yavaş/400 dönüyorsa kapatmak veya sağlıklı instance kullanmak.
+  - IG/TikTok için güncel `COOKIE_FILE`.
+  - SSD/temp dizini, DNS, IPv6/IPv4; gerekirse bölgesel proxy (config-only).
+
+- [ ] **Ölçüm**
+  - Provider_metrics özetine göre en yavaş/başarısız 2-3 sağlayıcıyı hedef alıp tek tek iyileştir.
