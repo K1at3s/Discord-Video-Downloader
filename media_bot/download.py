@@ -214,7 +214,7 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     elif platform == "instagram":
         providers += ("you-get",)
     elif platform == "tiktok":
-        providers += ("tiktokio", "btch")
+        providers += ("btch",)
     if gallery_rs_enabled and platform in {"instagram", "facebook", "reddit", "x", "tiktok", "threads", "weibo"}:
         providers += ("gallery-dl-rs",)
     return providers
@@ -296,6 +296,9 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
         elif re.search(r"/(?:share|t|s)/", link.url):
             # A short URL has no post page to parse until it is resolved.
             providers = tuple(name for name in providers if name != "threads-page")
+    elif link.platform == "tiktok" and "/photo/" in urlsplit(link.url).path.lower():
+        # yt-dlp's TikTok extractor does not support photo/slideshow URLs.
+        providers = tuple(name for name in providers if name != "yt-dlp")
     failures: list[str] = []
     oversize = False
     private = False

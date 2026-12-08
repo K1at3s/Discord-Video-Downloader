@@ -23,7 +23,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertFalse(looks_private("zaman aşımı"))
 
     def test_provider_routes(self):
-        expected = {"instagram": 9, "facebook": 5, "reddit": 5, "x": 6, "tiktok": 6}
+        expected = {"instagram": 9, "facebook": 5, "reddit": 5, "x": 6, "tiktok": 5}
         for platform, base_count in expected.items():
             with self.subTest(platform=platform):
                 self.assertEqual(len(provider_order(platform)), base_count)
