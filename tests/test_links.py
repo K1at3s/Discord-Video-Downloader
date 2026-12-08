@@ -8,6 +8,7 @@ class LinkTests(unittest.TestCase):
         cases = [
             ("https://x.com/user/status/123456789?ref=abc", "x"),
             ("https://www.instagram.com/reel/AbC123/?igsh=test", "instagram"),
+            ("https://www.instagram.com/reels/DgpVvKfItgM/", "instagram"),
             ("https://www.instagram.com/stories/natgeo/4029782063186981984/", "instagram"),
             ("https://www.instagram.com/stories/highlights/17919681140787123/", "instagram"),
             ("https://www.tiktok.com/@someone/video/123456789", "tiktok"),
