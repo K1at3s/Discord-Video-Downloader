@@ -76,7 +76,7 @@ def parse_link(raw: str) -> PostLink | None:
     elif _host(host, "instagram.com") or host in INSTAGRAM_MIRRORS:
         canonical_host = "www.instagram.com"
         clean = urlunsplit(("https", canonical_host, path, "", ""))
-        if re.fullmatch(r"/(?:p|reel|tv)/[\w-]+/?", path, re.IGNORECASE):
+        if re.fullmatch(r"/(?:p|reels?|tv)/[\w-]+/?", path, re.IGNORECASE):
             return PostLink("instagram", clean)
         if re.search(r"/stories/", path, re.IGNORECASE) or re.fullmatch(r"/story/[\w-]+/?", path, re.IGNORECASE) or re.search(r"/highlights/", path, re.IGNORECASE):
             return PostLink("instagram", clean)
