@@ -60,7 +60,7 @@ async def download_cobalt(source_url: str, folder: Path, max_bytes: int, api_url
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = "Api-Key " + api_key
-    timeout = httpx.Timeout(45, connect=5)
+    timeout = httpx.Timeout(20, connect=5)
     try:
         async with shared_client(timeout=timeout, follow_redirects=False, headers=headers, trust_env=False) as client:
             body = {"url": source_url, "alwaysProxy": True, "localProcessing": "disabled", "videoQuality": str(video_quality)}

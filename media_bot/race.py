@@ -48,7 +48,7 @@ async def _result(task: asyncio.Task) -> T | None:
 
 
 async def first_success(names: Sequence[str], attempt: Callable[[str], Awaitable[T | None]],
-                        *, stagger: float = 0.6, parallel: int = 3,
+                        *, stagger: float = 0.3, parallel: int = 3,
                         priority: str | None = None, grace: float = 0.0) -> T | None:
     """Run providers until one succeeds.
 

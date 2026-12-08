@@ -35,7 +35,7 @@ from .web_providers import download_web
 
 LOG = logging.getLogger(__name__)
 MEDIA_SUFFIXES = {".mp4", ".mov", ".webm", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif"}
-PROCESS_TIMEOUT = 150
+PROCESS_TIMEOUT = 90
 # A story/highlight is a single small file. Waiting too long for the first
 # provider keeps the user's queue locked, so give up quickly and hedge/fallback.
 STORY_FIRST_TIMEOUT = 12
@@ -138,7 +138,7 @@ async def _yt_dlp(link: PostLink, folder: Path, max_bytes: int, cookie_file: Pat
         sys.executable, "-m", "yt_dlp", "--no-config",
         "--yes-playlist" if link.platform == "threads" else "--no-playlist",
         "--playlist-end", str(MAX_MEDIA_ITEMS), "--max-filesize", str(max_bytes),
-        "--socket-timeout", "15", "--retries", "3", "--fragment-retries", "3",
+        "--socket-timeout", "15", "--retries", "2", "--fragment-retries", "2", "--extractor-retries", "1",
         "--concurrent-fragments", "4", "--no-part",
         "--restrict-filenames", "--write-info-json", "--no-write-thumbnail",
         "--merge-output-format", "mp4", "-f", "bv*+ba/best",
@@ -152,7 +152,7 @@ async def _gallery_dl(link: PostLink, folder: Path, max_bytes: int, cookie_file:
     command = [
         sys.executable, "-m", "gallery_dl", "--ignore-config", "--no-input", "--directory", str(folder),
         "--range", f"1-{MAX_MEDIA_ITEMS}", "--filesize-max", str(max_bytes),
-        "--no-mtime", *_cookies(cookie_file), link.url,
+        "--no-mtime", "--retries", "1", "--http-timeout", "15", *_cookies(cookie_file), link.url,
     ]
     return await _run(command, folder=folder, max_total_bytes=max_bytes * MAX_MEDIA_ITEMS)
 
@@ -173,7 +173,7 @@ async def _instaloader(link: PostLink, folder: Path, max_bytes: int,
 
 async def _you_get(link: PostLink, folder: Path, max_bytes: int) -> tuple[int, str]:
     command = [sys.executable, "-m", "you_get", "-o", str(folder), link.url]
-    return await _run(command, timeout=120, folder=folder, max_total_bytes=max_bytes * MAX_MEDIA_ITEMS)
+    return await _run(command, timeout=60, folder=folder, max_total_bytes=max_bytes * MAX_MEDIA_ITEMS)
 
 
 async def _gallery_rs(link: PostLink, folder: Path, max_bytes: int, cookie_file: Path | None, executable: Path) -> tuple[int, str]:
@@ -259,12 +259,12 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
             return -1, "zaman aşımı"
     if name in {"indown", "tiktokio", "rapidsave", "btch", "vette", "embed", "threads-page", "threadsdl"}:
         try:
-            count, error = await asyncio.wait_for(download_web(name, link, target, max_bytes, cookie_file), timeout=90)
+            count, error = await asyncio.wait_for(download_web(name, link, target, max_bytes, cookie_file), timeout=30)
             return (0 if count else 1), error
         except TimeoutError:
             return -1, "zaman aşımı"
     try:
-        count, error = await asyncio.wait_for(download_cobalt(link.url, target, max_bytes, cobalt_url, cobalt_key), timeout=150)
+        count, error = await asyncio.wait_for(download_cobalt(link.url, target, max_bytes, cobalt_url, cobalt_key), timeout=45)
         return (0 if count else 1), error
     except TimeoutError:
         return -1, "zaman aşımı"
