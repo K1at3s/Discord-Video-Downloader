@@ -865,7 +865,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                             f"(denenen: {', '.join(failures)})"
                         )
                     if private:
-                        raise DownloadError("Bu hesap gizli olduğu için medya indirilemedi. Gizli hesaplar yalnızca oturum açılmış bir çerez dosyasıyla (COOKIE_FILE) indirilebilir.")
+                        raise DownloadError("Bu gönderi gizli veya giriş gerektiriyor; medya indirilemedi. (Hesap gizliyse/giriş gerekiyorsa geçerli COOKIE_FILE ile denenebilir.)")
                     if rate_limited and link.platform == "instagram":
                         wait = HIGHLIGHTS.bucket.wait_seconds()
                         raise DownloadError(
@@ -897,7 +897,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                 "olarak ayarlayıp botu yeniden başlatın."
             )
         if private:
-            raise DownloadError("Bu içerik gizli veya oturum gerektiriyor; medya indirilemedi. Erişim hakkınız varsa güncel COOKIE_FILE ayarlayın.")
+            raise DownloadError("Bu gönderi gizli veya giriş gerektiriyor; medya indirilemedi. (Hesap gizliyse/giriş gerekiyorsa geçerli COOKIE_FILE ile denenebilir.)")
         if rate_limited and link.platform == "instagram":
             wait = HIGHLIGHTS.bucket.wait_seconds() if HIGHLIGHTS.enabled else 0
             if wait > 0:
