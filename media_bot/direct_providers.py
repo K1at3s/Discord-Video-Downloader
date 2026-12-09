@@ -244,7 +244,9 @@ async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple
     """Download via one platform-specific API or public-page extractor."""
     try:
         timeout = httpx.Timeout(30, connect=5)
-        async with shared_client(timeout=timeout, follow_redirects=False, trust_env=False, headers={"User-Agent": USER_AGENT}) as client:
+        async with shared_client(timeout=timeout, follow_redirects=False, trust_env=False,
+                                     headers={"User-Agent": USER_AGENT},
+                                     transport=httpx.AsyncHTTPTransport(retries=2)) as client:
             if link.platform == "x":
                 post = await fetch_post(link.post_id or "", enrich_quotes=False)
                 urls = x_media_urls(post) if post else []

@@ -40,6 +40,14 @@ async def _stream_file(client: httpx.AsyncClient, url: str, output: Path, api_ur
         return False
     async with client.stream("GET", url) as response:
         response.raise_for_status()
+        headers = getattr(response, "headers", {})
+        content_type = str(headers.get("content-type", "")).lower()
+        if content_type.startswith(("text/", "application/json")):
+            return False
+        length = str(headers.get("content-length", ""))
+        if length.isdecimal() and int(length) > max_bytes:
+            # Reject oversize media before downloading a single byte.
+            return False
         size = 0
         with output.open("wb") as destination:
             async for chunk in response.aiter_bytes(64 * 1024):
