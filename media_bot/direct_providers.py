@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import re
@@ -90,6 +91,28 @@ async def _stream(client: httpx.AsyncClient, url: str, platform: str, output: Pa
             output.unlink(missing_ok=True)
             return False
     return False
+
+
+async def _stream_items(client: httpx.AsyncClient, urls: list[tuple[str, str]], platform: str,
+                        folder: Path, max_bytes: int, prefix: str) -> int:
+    """Stream gallery items concurrently; return how many files were usable."""
+    items = urls[:LIMIT]
+    if len(items) <= 1:
+        count = 0
+        for index, (url, kind) in enumerate(items, 1):
+            output = folder / f"{prefix}_{index}{_suffix(url, kind)}"
+            if await _stream(client, url, platform, output, max_bytes):
+                count += 1
+        return count
+    semaphore = asyncio.Semaphore(4)
+
+    async def fetch(index: int, url: str, kind: str) -> bool:
+        async with semaphore:
+            output = folder / f"{prefix}_{index}{_suffix(url, kind)}"
+            return await _stream(client, url, platform, output, max_bytes)
+
+    results = await asyncio.gather(*(fetch(index, url, kind) for index, (url, kind) in enumerate(items, 1)))
+    return sum(1 for ok in results if ok)
 
 
 async def _facebook_page(client: httpx.AsyncClient, url: str) -> str:
@@ -265,11 +288,7 @@ async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple
                 urls = [(candidate, "video")] if candidate and allowed_media_url(candidate, "douyin") else []
             else:
                 return 0, "unsupported platform"
-            count = 0
-            for index, (url, kind) in enumerate(urls[:LIMIT], 1):
-                output = folder / f"direct_{index}{_suffix(url, kind)}"
-                if await _stream(client, url, link.platform, output, max_bytes):
-                    count += 1
+            count = await _stream_items(client, urls, link.platform, folder, max_bytes, "direct")
             if urls and count < len(urls[:LIMIT]):
                 return 0, f"incomplete gallery ({count}/{len(urls[:LIMIT])})"
             return count, "" if count else "no usable media"
@@ -294,11 +313,7 @@ async def download_vxtwitter(post_id: str, folder: Path, max_bytes: int) -> tupl
             response = await client.get(f"https://api.vxtwitter.com/i/status/{post_id}")
             response.raise_for_status()
             urls = vx_media_urls(response.json())
-            count = 0
-            for index, (url, kind) in enumerate(urls, 1):
-                output = folder / f"vx_{index}{_suffix(url, kind)}"
-                if await _stream(client, url, "x", output, max_bytes):
-                    count += 1
+            count = await _stream_items(client, urls, "x", folder, max_bytes, "vx")
             if urls and count < len(urls):
                 return 0, f"incomplete gallery ({count}/{len(urls)})"
             return count, "" if count else "no usable media"
