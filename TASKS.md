@@ -225,7 +225,10 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
   - [x] Cobalt akışı `Content-Length` ile limit üstü dosyayı indirmeden reddediyor; metin/JSON yanıtları da baştan eleniyor.
   - [x] Reddit boyut tahmini ile indirme aynı `.json` yanıtını 60 sn boyunca paylaşıyor; indirme ikinci kez Reddit API’sine gitmiyor.
   - [x] X gönderi meta verisi kart ve indirme için tek sefer çekiliyor; sonuç 45 sn cache’leniyor (8 sağlayıcılı birleştirme tekrarı yok).
-  - Büyük dosyada Discord limitine göre en küçük/uygun kaliteyi daha erken seç (IG/Reddit/X).
+  - [x] Büyük dosyada Discord limitine göre en küçük/uygun kaliteyi daha erken seç (IG/Reddit/X).
+    - Reddit için `estimate_reddit_media_bytes` ile ön-tahmini ekledi; aşım durumunda COOKIE_FILE yönlendirmesi.
+    - Instagram ve X için başarıksız tahmin atlama (providers kendi max_bytes guard'larını kullanır).
+    - YouTube için `suggest_choice` zaten mevcut; genel `suggest_quality` util eklendi.
   - [x] Host bazlı retry/connection reuse: direct, Bluesky ve Cobalt istemcilerinde geçici bağlantı hatalarına 2 deneme, istemciler imza bazında yeniden kullanılıyor.
 
 - [x] **Bot/UX tarafında algılanan hız**
