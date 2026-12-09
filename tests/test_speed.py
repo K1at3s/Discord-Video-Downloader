@@ -66,9 +66,28 @@ class ProviderSpeedTests(unittest.TestCase):
         self.assertEqual(ordered, ["fast", "slow", "unknown"])
 
     def test_unknown_providers_keep_their_order(self):
-        with patch.object(provider_memory.METRICS, "successful_latencies", return_value={}):
+        with patch.object(provider_memory.METRICS, "successful_latencies", return_value={}), \
+                patch.object(provider_memory.METRICS, "failure_rates", return_value={}):
             ordered = asyncio.run(provider_memory.ranked("x", ("a", "b", "c")))
         self.assertEqual(ordered, ["a", "b", "c"])
+
+    def test_ranking_demotes_high_failure_rate_providers(self):
+        for elapsed in (100, 110, 120, 130):
+            self.metrics.record("instagram", "flaky", "success", elapsed)
+        for _ in range(6):
+            self.metrics.record("instagram", "flaky", "fault", 100)
+        for elapsed in (400, 420, 440, 460):
+            self.metrics.record("instagram", "steady", "success", elapsed)
+        for _ in range(6):
+            self.metrics.record("instagram", "steady", "success", 400)
+        with patch.object(provider_memory.METRICS, "successful_latencies",
+                          return_value=self.metrics.successful_latencies("instagram")), \
+                patch.object(provider_memory.METRICS, "failure_rates",
+                             return_value=self.metrics.failure_rates("instagram")):
+            ordered = asyncio.run(provider_memory.ranked(
+                "instagram", ("flaky", "steady")))
+        # flaky is faster on its rare successes but unreliable; steady wins.
+        self.assertEqual(ordered, ["steady", "flaky"])
 
     def test_hedge_uses_measured_p95(self):
         with patch.object(provider_memory.METRICS, "p95_ms", return_value=5000), \
