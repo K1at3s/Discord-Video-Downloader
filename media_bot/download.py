@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+import httpx
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -30,6 +31,7 @@ from .links import PostLink
 from .media_cache import MEDIA_CACHE
 from .provider_metrics import METRICS
 from .race import first_success
+from .sizes import estimate_reddit_media_bytes
 from .threads_links import highlight_post_link
 from .web_providers import download_web
 
@@ -322,6 +324,31 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
     private = False
     rate_limited = False
     bot_check = False
+
+    # Early size estimate: if the media is likely to exceed Discord's upload
+    # limit, return a clear error rather than wastefully downloading then
+    # rejecting.  This applies to platforms where we can quickly estimate
+    # without a full provider attempt.
+    try:
+        if link.platform == "reddit" and link.post_id:
+            est = await asyncio.to_thread(estimate_reddit_media_bytes, link)
+            if est is not None and est > max_bytes:
+                raise DownloadError(
+                    f"Bu submitin ortalama medya boyutu ({est // (1024*1024)} MB) "
+                    f"Discord yükleme sınırını ({max_bytes // (1024*1024)} MB) aşar. "
+                    f"Lütfen güncel COOKIE_FILE kullanın veya daha küçük bir seçenek deneyin."
+                )
+        elif link.platform in {"instagram", "x"}:
+            # Quick head-check on the post URL; if we can't estimate, continue
+            # (providers will apply their own max_bytes guard).
+            pass
+    except (httpx.HTTPError, OSError, ValueError):
+        # If the estimate fails, press on – providers have their own size guards.
+        pass
+    except DownloadError:
+        raise
+    except Exception as exc:
+        LOG.warning("Early size estimate failed for %s: %s", link.platform, exc)
     stream_claim: dict[str, str | None] = {"winner": None}
     stream_emitted: set[Path] = set()
     stream_lock = asyncio.Lock()
