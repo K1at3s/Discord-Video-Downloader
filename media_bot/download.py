@@ -220,6 +220,25 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     return providers
 
 
+def provider_skip(link: PostLink, name: str) -> bool:
+    """Return True for provider/link pairs that cannot produce media."""
+    path = urlsplit(link.url).path.lower()
+    if name == "yt-dlp":
+        if link.platform == "tiktok" and "/photo/" in path:
+            # yt-dlp's TikTok extractor does not support photo/slideshow URLs.
+            return True
+        if link.platform == "reddit" and "/gallery/" in path:
+            # Reddit gallery pages are image albums, not yt-dlp entries.
+            return True
+    if name == "direct" and link.platform == "douyin" and "/note/" in path:
+        # The direct Douyin page extractor only handles /video/ posts.
+        return True
+    if name == "threads-page" and link.platform == "threads" and re.search(r"/(?:share|t|s)/", link.url):
+        # A short URL has no post page to parse until it is resolved.
+        return True
+    return False
+
+
 async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: int,
                              cookie_file: Path | None, cobalt_url: str | None,
                              cobalt_key: str | None, gallery_rs_path: Path | None) -> tuple[int, str]:
@@ -293,12 +312,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
             # Threads-only short links like /s/highlight:<ig_id> point at an
             # Instagram highlight album, so hand off to the Instagram flow.
             link = highlight
-        elif re.search(r"/(?:share|t|s)/", link.url):
-            # A short URL has no post page to parse until it is resolved.
-            providers = tuple(name for name in providers if name != "threads-page")
-    elif link.platform == "tiktok" and "/photo/" in urlsplit(link.url).path.lower():
-        # yt-dlp's TikTok extractor does not support photo/slideshow URLs.
-        providers = tuple(name for name in providers if name != "yt-dlp")
+    providers = tuple(name for name in providers if not provider_skip(link, name))
     failures: list[str] = []
     oversize = False
     private = False

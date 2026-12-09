@@ -205,9 +205,9 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
   - `provider_metrics` p95/başarı oranına göre: başarısızlığı yüksek sağlayıcıyı platformda sona at; p95'i kötü olanı daha geç hedge et / erken kes.
   - TikTok/IG için "fast lane" (direct/web) vs "slow lane" (yt-dlp/gallery-dl) ayrımı.
 
-- [~] **Erken eleme / skip kuralları** (kısmi: TikTok /photo/)
-  - URL+platform pattern’ine göre boşuna denemeleri kes (TikTok `/photo/` -> yt-dlp skip yapıldı; benzerleri eklenecek).
-  - Reddit `gifv`/image hostlarında gereksiz yt-dlp; Threads short link çözülemiyorsa sadece çözebilen sağlayıcılar; IG story/highlight dışı postlarda story-only provider’ları denememe.
+- [~] **Erken eleme / skip kuralları** (kısmi)
+  - [x] TikTok `/photo/` -> yt-dlp, Reddit `/gallery/` -> yt-dlp, Douyin `/note/` -> direct, Threads short link -> threads-page atlanıyor.
+  - [ ] Reddit `gifv`/image hostlarında gereksiz yt-dlp; IG story/highlight dışı postlarda story-only provider’ları denememe.
 
 - [x] **Sağlayıcı bazlı hard fail-fast / cooldown**
   - `cobalt 400/401/404`, `tiktokio 301/404`, `unsupported platform` gibi kalıcı hatalarda aynı oturumda tekrar denemeyi kes + circuit breaker/cooldown süresini uzat.

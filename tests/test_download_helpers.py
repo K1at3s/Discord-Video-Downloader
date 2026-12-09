@@ -11,6 +11,7 @@ from media_bot.download import (
     looks_private,
     media_files,
     provider_order,
+    provider_skip,
     provider_variant,
 )
 from media_bot.links import PostLink
@@ -35,6 +36,17 @@ class DownloadHelperTests(unittest.TestCase):
         self.assertIn("gallery-dl-rs", order)
         with self.assertRaises(ValueError):
             provider_order("unknown")
+
+    def test_provider_skip_rules(self):
+        self.assertTrue(provider_skip(PostLink("tiktok", "https://www.tiktok.com/@u/photo/1", "1"), "yt-dlp"))
+        self.assertFalse(provider_skip(PostLink("tiktok", "https://www.tiktok.com/@u/video/1", "1"), "yt-dlp"))
+        self.assertTrue(provider_skip(PostLink("reddit", "https://www.reddit.com/gallery/abc", "abc"), "yt-dlp"))
+        self.assertFalse(provider_skip(PostLink("reddit", "https://www.reddit.com/r/a/comments/b/c", "b"), "yt-dlp"))
+        self.assertTrue(provider_skip(PostLink("douyin", "https://www.douyin.com/note/1", None), "direct"))
+        self.assertFalse(provider_skip(PostLink("douyin", "https://www.douyin.com/video/1", None), "direct"))
+        self.assertTrue(provider_skip(PostLink("threads", "https://www.threads.com/t/abc", None), "threads-page"))
+        self.assertFalse(provider_skip(PostLink("threads", "https://www.threads.com/@u/post/1", "1"), "threads-page"))
+        self.assertFalse(provider_skip(PostLink("tiktok", "https://www.tiktok.com/@u/photo/1", "1"), "direct"))
 
     def test_media_files_and_cookies(self):
         tmp = Path(tempfile.mkdtemp(prefix="dlh-"))
