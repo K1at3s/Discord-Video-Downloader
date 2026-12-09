@@ -1,3 +1,5 @@
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -246,6 +248,36 @@ class DirectProviderExtraTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.direct_providers._stream", side_effect=fake_stream):
             count, err = await download_vxtwitter("1", tmp, 100)
         self.assertEqual((count, err), (1, ""))
+
+
+class DirectGalleryStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_multi_item_gallery_streams_every_file(self):
+        tmp = Path(tempfile.mkdtemp(prefix="direct-gallery-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+
+        async def fake_stream(_client, _url, _platform, output, _max):
+            output.write_bytes(b"x")
+            return True
+
+        class CM:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+        post = {"media": {"all": [
+            {"type": "photo", "url": "https://pbs.twimg.com/a.jpg"},
+            {"type": "photo", "url": "https://pbs.twimg.com/b.jpg"},
+        ]}}
+        link = parse_link("https://x.com/u/status/1")
+        with patch("media_bot.direct_providers.shared_client", return_value=CM()), \
+             patch("media_bot.direct_providers.fetch_post", AsyncMock(return_value=post)), \
+             patch("media_bot.direct_providers._stream", side_effect=fake_stream):
+            count, err = await download_direct(link, tmp, 1000)
+        self.assertEqual((count, err), (2, ""))
+        self.assertEqual(sorted(path.name for path in tmp.glob("direct_*")),
+                         ["direct_1.jpg", "direct_2.jpg"])
 
 
 if __name__ == "__main__":

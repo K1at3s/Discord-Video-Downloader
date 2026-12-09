@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -88,12 +89,24 @@ async def download_cobalt(source_url: str, folder: Path, max_bytes: int, api_url
                 error = result.get("error") or status or "unknown response"
                 return 0, str(error)[:200]
             count = 0
+            targets = []
             for index, (url, filename, kind) in enumerate(items[:MAX_ITEMS], 1):
                 if not isinstance(url, str):
                     continue
-                output = folder / f"cobalt_{index}{_extension(str(filename), str(kind))}"
-                if await _stream_file(client, urljoin(base, url), output, base, max_bytes):
-                    count += 1
+                targets.append((folder / f"cobalt_{index}{_extension(str(filename), str(kind))}", urljoin(base, url)))
+            if len(targets) <= 1:
+                for output, url in targets:
+                    if await _stream_file(client, url, output, base, max_bytes):
+                        count += 1
+            else:
+                semaphore = asyncio.Semaphore(4)
+
+                async def fetch(output: Path, url: str) -> bool:
+                    async with semaphore:
+                        return await _stream_file(client, url, output, base, max_bytes)
+
+                results = await asyncio.gather(*(fetch(output, url) for output, url in targets))
+                count = sum(1 for ok in results if ok)
             if items and count < len(items[:MAX_ITEMS]):
                 return 0, f"incomplete gallery ({count}/{len(items[:MAX_ITEMS])})"
             return count, "" if count else "no uploadable media"

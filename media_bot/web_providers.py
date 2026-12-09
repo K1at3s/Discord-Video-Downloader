@@ -303,7 +303,7 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                     except httpx.ConnectError:
                         if attempt == 3:
                             raise
-                        await asyncio.sleep(attempt + 1)
+                        await asyncio.sleep(0.4 * (attempt + 1))
                 form.raise_for_status()
                 token = re.search(r'name="authenticity_token" value="([^"]+)"', form.text)
                 if not token:
@@ -320,7 +320,7 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                     except httpx.ConnectError:
                         if attempt == 3:
                             raise
-                        await asyncio.sleep(attempt + 1)
+                        await asyncio.sleep(0.4 * (attempt + 1))
                 location = job.headers.get("location") or ""
                 if job.is_redirect and "/download/" in location:
                     job_url = urljoin(THREADS_BASE + "/", location).rstrip("/")
@@ -336,12 +336,12 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                     except httpx.ConnectError:
                         # The network sometimes drops every handshake to this
                         # host for a few seconds; the next poll usually works.
-                        await asyncio.sleep(1.5)
+                        await asyncio.sleep(0.5)
                         continue
                     urls = _threadsdl_urls(status.text)
                     if urls or "retrieve media" in status.text:
                         break
-                    await asyncio.sleep(1.5)
+                    await asyncio.sleep(0.5)
                 source = "threads"
             elif name == "indown" and link.platform == "instagram":
                 response = await client.post("https://indown.net/api/ajaxSearch",
@@ -392,7 +392,7 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 return 0, "unsupported platform"
             if not urls:
                 return 0, "no usable media"
-            count = 0
+            items = []
             for index, (url, kind) in enumerate(urls, 1):
                 if name == "btch":
                     # Use the API's protected streaming endpoint; never fetch an
@@ -401,17 +401,36 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 if not allowed_media_url(url, source):
                     return 0, "untrusted media host"
                 suffix_url = parse_qs(urlsplit(url).query).get("url", [url])[0] if name == "vette" else url
+                items.append((index, url, kind, suffix_url))
+
+            async def fetch(item: tuple[int, str, str, str]) -> bool:
+                index, url, kind, suffix_url = item
                 output = folder / f"{name}_{index}{_suffix(suffix_url, kind)}"
                 if kind == "video" and link.platform == "instagram":
                     raw = folder / f"{name}_{index}_raw.mp4"
                     try:
                         if await _stream(client, url, source, raw, min(max_bytes * 4, 200 * 1024 * 1024)):
                             if await fit_video(raw, output, max_bytes):
-                                count += 1
+                                return True
                     finally:
                         raw.unlink(missing_ok=True)
-                elif await _stream(client, url, source, output, max_bytes):
-                    count += 1
+                    return False
+                return await _stream(client, url, source, output, max_bytes)
+
+            if len(items) <= 1:
+                count = 0
+                for item in items:
+                    if await fetch(item):
+                        count += 1
+            else:
+                semaphore = asyncio.Semaphore(3)
+
+                async def limited_fetch(item: tuple[int, str, str, str]) -> bool:
+                    async with semaphore:
+                        return await fetch(item)
+
+                results = await asyncio.gather(*(limited_fetch(item) for item in items))
+                count = sum(1 for ok in results if ok)
             if count != len(urls):
                 return 0, f"incomplete gallery ({count}/{len(urls)}); media may exceed upload limit"
             return count, ""
