@@ -61,6 +61,28 @@ class CobaltDownloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await _stream_file(client2, "http://127.0.0.1:9000/t", out3, "http://127.0.0.1:9000/", 3))
         self.assertFalse(out3.exists())
 
+        class OversizeResp(Resp):
+            headers = {"content-length": "999", "content-type": "video/mp4"}
+            async def aiter_bytes(self, _):
+                raise AssertionError("body should not be read for oversize media")
+        class OversizeCM:
+            async def __aenter__(self): return OversizeResp()
+            async def __aexit__(self, *_a): return False
+        client3 = SimpleNamespace(stream=lambda *_a, **_k: OversizeCM())
+        out4 = tmp / "d.mp4"
+        self.assertFalse(await _stream_file(client3, "http://127.0.0.1:9000/t", out4, "http://127.0.0.1:9000/", 10))
+        self.assertFalse(out4.exists())
+
+        class TextResp(Resp):
+            headers = {"content-type": "text/html"}
+        class TextCM:
+            async def __aenter__(self): return TextResp()
+            async def __aexit__(self, *_a): return False
+        client4 = SimpleNamespace(stream=lambda *_a, **_k: TextCM())
+        out5 = tmp / "e.mp4"
+        self.assertFalse(await _stream_file(client4, "http://127.0.0.1:9000/t", out5, "http://127.0.0.1:9000/", 10))
+        self.assertFalse(out5.exists())
+
     async def test_download_cobalt_paths(self):
         tmp = self._tmp()
         base = "http://127.0.0.1:9000/"

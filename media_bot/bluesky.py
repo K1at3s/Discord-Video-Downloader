@@ -161,7 +161,8 @@ async def download_bluesky_media(post: BlueskyPost, folder: Path, max_bytes: int
     indexed = list(enumerate(post.media, 1))
     results: dict[int, Path] = {}
     async with shared_client(timeout=httpx.Timeout(30, connect=5), follow_redirects=False,
-                                 trust_env=False) as client:
+                                 trust_env=False,
+                                 transport=httpx.AsyncHTTPTransport(retries=2)) as client:
         image_slots = asyncio.Semaphore(3)
 
         async def fetch_image(index: int, url: str) -> None:

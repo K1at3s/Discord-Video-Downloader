@@ -221,8 +221,9 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
 - [~] **Network/indirme yolu** (kısmi: çok dosyalı galeriler eşzamanlı indiriliyor)
   - [x] `direct_providers`, `web_providers`, `indownio`, `gendownload`, `cobalt` ve Bluesky galeri akışları 3-4 eşzamanlı bağlantıyla indiriliyor; tek dosyalı videolarda davranış aynı.
   - [ ] `direct_providers` / web indirmelerde HEAD veya küçük range probe ile 404/private/oversize erken tespiti.
+  - [x] Cobalt akışı `Content-Length` ile limit üstü dosyayı indirmeden reddediyor; metin/JSON yanıtları da baştan eleniyor.
   - Büyük dosyada Discord limitine göre en küçük/uygun kaliteyi daha erken seç (IG/Reddit/X).
-  - Host bazlı retry politikası / connection reuse ayarları.
+  - [x] Host bazlı retry/connection reuse: direct ve Bluesky istemcilerinde geçici bağlantı hatalarına 2 deneme, istemciler imza bazında yeniden kullanılıyor.
 
 - [x] **Bot/UX tarafında algılanan hız**
   - İndirme sırasında “hangi sağlayıcı deneniyor / cache hit / sıra” gibi kısa durum güncellemesi (debug/owner modu).
