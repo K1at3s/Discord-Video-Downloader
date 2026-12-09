@@ -47,6 +47,15 @@ class DownloadHelperTests(unittest.TestCase):
         self.assertTrue(provider_skip(PostLink("threads", "https://www.threads.com/t/abc", None), "threads-page"))
         self.assertFalse(provider_skip(PostLink("threads", "https://www.threads.com/@u/post/1", "1"), "threads-page"))
         self.assertFalse(provider_skip(PostLink("tiktok", "https://www.tiktok.com/@u/photo/1", "1"), "direct"))
+        story = PostLink("instagram", "https://www.instagram.com/stories/user/123456/", None)
+        self.assertTrue(provider_skip(story, "embed"))
+        self.assertTrue(provider_skip(story, "instaloader"))
+        self.assertFalse(provider_skip(story, "indown"))
+        highlight = PostLink("instagram", "https://www.instagram.com/stories/highlights/123/", None)
+        self.assertTrue(provider_skip(highlight, "embed"))
+        post = PostLink("instagram", "https://www.instagram.com/p/abc/", "abc")
+        self.assertFalse(provider_skip(post, "embed"))
+        self.assertFalse(provider_skip(post, "instaloader"))
 
     def test_media_files_and_cookies(self):
         tmp = Path(tempfile.mkdtemp(prefix="dlh-"))
