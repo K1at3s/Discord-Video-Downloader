@@ -140,7 +140,7 @@ async def _yt_dlp(link: PostLink, folder: Path, max_bytes: int, cookie_file: Pat
         "--playlist-end", str(MAX_MEDIA_ITEMS), "--max-filesize", str(max_bytes),
         "--socket-timeout", "15", "--retries", "2", "--fragment-retries", "2", "--extractor-retries", "1",
         "--concurrent-fragments", "4", "--no-part",
-        "--restrict-filenames", "--write-info-json", "--no-write-thumbnail",
+        "--restrict-filenames", "--no-write-thumbnail",
         "--merge-output-format", "mp4", "-f", "bv*+ba/best",
         "-o", str(folder / "%(id)s_%(playlist_index)s.%(ext)s"),
         *_cookies(cookie_file), link.url,

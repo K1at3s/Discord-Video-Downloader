@@ -62,6 +62,17 @@ class MetricsFormatTests(unittest.TestCase):
             self.assertIn("kota=1", text)
             self.assertIn("Kota aşımı", text)
 
+    def test_format_text_includes_failure_reason_codes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            m = ProviderMetrics(Path(temp) / "m.sqlite3")
+            for outcome in ("private", "no_media", "error", "bot_check", "fault"):
+                m.record("tiktok", "gallery-dl", outcome, 100)
+            text = m.format_text(24)
+            self.assertIn("gizli=1", text)
+            self.assertIn("boş=1", text)
+            self.assertIn("hata=1", text)
+            self.assertIn("arıza=1", text)
+
 
 if __name__ == "__main__":
     unittest.main()
