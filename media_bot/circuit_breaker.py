@@ -102,4 +102,24 @@ def provider_fault(error: str | BaseException | None) -> bool:
     ))
 
 
+def is_permanent_error(error: str | BaseException | None) -> bool:
+    """True for permanent provider rejections that must not be retried.
+
+    Client errors (400/401/403/404/429), 301 redirects and explicit
+    "unsupported platform" responses never become healthy by retrying in the
+    same session, so they open the circuit immediately.
+    """
+    if error is None:
+        return False
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code in (400, 401, 403, 404, 429)
+    if hasattr(error, "response") and hasattr(error.response, "status_code"):
+        return error.response.status_code in (400, 401, 403, 404, 429)
+    message = str(error).casefold()
+    return bool(re.search(
+        r"\b(?:400|401|403|404|429)\b|\bunsupported platform\b|\b301\b|moved permanently",
+        message,
+    ))
+
+
 BREAKERS = CircuitBreaker()
