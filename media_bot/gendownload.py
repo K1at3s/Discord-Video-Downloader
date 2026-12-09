@@ -46,10 +46,26 @@ async def download_gendownload(link: PostLink, folder: Path, max_bytes: int) -> 
                 response = await client.post("https://gendownload.com/api/extract", json={"url": link.url})
                 response.raise_for_status()
                 images, videos = media_options(response.json(), max_bytes)
-                count = 0
-                for index, (url, extension) in enumerate(images, 1):
-                    if await _stream(client, url, "gendownload", folder / f"gendownload_{index}.{extension}", max_bytes):
-                        count += 1
+                async def fetch_image(index: int, url: str, extension: str) -> bool:
+                    output = folder / f"gendownload_{index}.{extension}"
+                    return await _stream(client, url, "gendownload", output, max_bytes)
+
+                items = [(index, url, extension) for index, (url, extension) in enumerate(images, 1)]
+                if len(items) <= 1:
+                    count = 0
+                    for item in items:
+                        if await fetch_image(*item):
+                            count += 1
+                else:
+                    semaphore = asyncio.Semaphore(4)
+
+                    async def limited_fetch(index: int, url: str, extension: str) -> bool:
+                        async with semaphore:
+                            return await fetch_image(index, url, extension)
+
+                    results = await asyncio.gather(*(limited_fetch(*item) for item in items),
+                                                   return_exceptions=True)
+                    count = sum(1 for ok in results if ok is True)
                 for url in videos:
                     if await _stream(client, url, "gendownload", folder / "gendownload_video.mp4", max_bytes):
                         count += 1

@@ -429,8 +429,8 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                     async with semaphore:
                         return await fetch(item)
 
-                results = await asyncio.gather(*(limited_fetch(item) for item in items))
-                count = sum(1 for ok in results if ok)
+                results = await asyncio.gather(*(limited_fetch(item) for item in items), return_exceptions=True)
+                count = sum(1 for ok in results if ok is True)
             if count != len(urls):
                 return 0, f"incomplete gallery ({count}/{len(urls)}); media may exceed upload limit"
             return count, ""

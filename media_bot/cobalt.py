@@ -105,8 +105,9 @@ async def download_cobalt(source_url: str, folder: Path, max_bytes: int, api_url
                     async with semaphore:
                         return await _stream_file(client, url, output, base, max_bytes)
 
-                results = await asyncio.gather(*(fetch(output, url) for output, url in targets))
-                count = sum(1 for ok in results if ok)
+                results = await asyncio.gather(*(fetch(output, url) for output, url in targets),
+                                                return_exceptions=True)
+                count = sum(1 for ok in results if ok is True)
             if items and count < len(items[:MAX_ITEMS]):
                 return 0, f"incomplete gallery ({count}/{len(items[:MAX_ITEMS])})"
             return count, "" if count else "no uploadable media"

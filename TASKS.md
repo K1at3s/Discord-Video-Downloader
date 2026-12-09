@@ -219,7 +219,7 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
   - (Büyük refactor) Windows’ta her deneme yeni Python process’i; kalıcı worker/pool değerlendir.
 
 - [~] **Network/indirme yolu** (kısmi: çok dosyalı galeriler eşzamanlı indiriliyor)
-  - [x] `direct_providers`, `web_providers` ve `cobalt` galeri akışları 3-4 eşzamanlı bağlantıyla indiriliyor; tek dosyalı videolarda davranış aynı.
+  - [x] `direct_providers`, `web_providers`, `indownio`, `gendownload`, `cobalt` ve Bluesky galeri akışları 3-4 eşzamanlı bağlantıyla indiriliyor; tek dosyalı videolarda davranış aynı.
   - [ ] `direct_providers` / web indirmelerde HEAD veya küçük range probe ile 404/private/oversize erken tespiti.
   - Büyük dosyada Discord limitine göre en küçük/uygun kaliteyi daha erken seç (IG/Reddit/X).
   - Host bazlı retry politikası / connection reuse ayarları.
