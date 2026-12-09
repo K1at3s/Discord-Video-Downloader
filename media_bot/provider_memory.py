@@ -62,8 +62,15 @@ def hedge_seconds(default: float = 5.0, *, platform: str = "", provider: str | N
 
 
 async def ranked(platform: str, names: Sequence[str], *, min_samples: int = 4) -> list[str]:
-    """Order providers by measured p95 success latency; unknown ones keep their order."""
-    stats = await asyncio.to_thread(METRICS.successful_latencies, platform)
+    """Order providers by measured p95 success latency; unknown ones keep their order.
+
+    Providers with a high measured fault ratio are pushed behind reliable ones
+    even when they happen to be fast on their rare successes.
+    """
+    stats, failure_rates = await asyncio.gather(
+        asyncio.to_thread(METRICS.successful_latencies, platform),
+        asyncio.to_thread(METRICS.failure_rates, platform),
+    )
     measured: dict[str, int] = {
         name: _percentile(values, 95)
         for name, values in stats.items()
@@ -73,6 +80,7 @@ async def ranked(platform: str, names: Sequence[str], *, min_samples: int = 4) -
     positions = {name: index for index, name in enumerate(original)}
     return sorted(original, key=lambda name: (
         1 if measured.get(name, 0) <= 0 else 0,
+        failure_rates.get(name, 0.0),
         measured.get(name, 0),
         positions[name],
     ))

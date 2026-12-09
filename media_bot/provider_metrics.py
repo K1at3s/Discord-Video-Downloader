@@ -128,6 +128,37 @@ class ProviderMetrics:
             return 0
         return _percentile(values, 95)
 
+    def failure_rates(self, platform: str, hours: float = 24, *, min_samples: int = 4) -> dict[str, float]:
+        """Provider fault ratio (0..1) for one platform.
+
+        Only genuine provider faults count against the ratio; private posts,
+        empty galleries, quotas and cancellations are not provider outages.
+        Providers with too few samples are omitted.
+        """
+        if self.path is None:
+            return {}
+        cutoff = time.time() - hours * 3600
+        counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+        try:
+            with self._lock, closing(open_db(self.path, timeout=5)) as db:
+                for provider, outcome, count in db.execute(
+                    "SELECT provider, outcome, COUNT(*) FROM provider_attempts "
+                    "WHERE at >= ? AND platform = ? GROUP BY provider, outcome",
+                    (cutoff, platform),
+                ):
+                    if outcome in ("fault", "error", "unavailable"):
+                        counts[str(provider)][0] += int(count)
+                    elif outcome in ("success", "private", "no_media", "quota", "bot_check"):
+                        counts[str(provider)][1] += int(count)
+        except sqlite3.Error as exc:
+            LOG.warning("Provider failure rates could not be read: %s", exc)
+            return {}
+        return {
+            provider: faults / (faults + total)
+            for provider, (faults, total) in counts.items()
+            if faults + total >= max(1, min_samples)
+        }
+
     def successful_latencies(self, platform: str, hours: float = 24) -> dict[str, list[int]]:
         """Successful attempt durations per provider for one platform."""
         if self.path is None:
