@@ -209,7 +209,8 @@ class ProviderMetrics:
             lines.append(
                 f"- {platform}/{provider}: kazan={group.get('wins', 0)} başarı={success}/{attempted} "
                 f"(%{rate:.0f}) kota={group.get('quota', 0)} arıza={group.get('fault', 0)} "
-                f"atlandı={group.get('skipped', 0)}"
+                f"gizli={group.get('private', 0)} boş={group.get('no_media', 0)} "
+                f"hata={group.get('error', 0)} atlandı={group.get('skipped', 0)}"
             )
         quota_rows = self.quota_exhaustion_summary(hours)
         if quota_rows:
@@ -249,14 +250,15 @@ def main() -> None:
     if not rows:
         print("Bu sürede sağlayıcı denemesi yok.")
         return
-    print("Platform / Sağlayıcı             Kazanan  Başarı  Deneme  Başarı %  Arıza  Kota  Atlandı  p50 ms  p95 ms")
+    print("Platform / Sağlayıcı             Kazanan  Başarı  Deneme  Başarı %  Arıza  Kota  Gizli  Boş  Hata  Atlandı  p50 ms  p95 ms")
     for platform, provider, group in rows:
         attempted = sum(count for outcome, count in group.items()
                         if outcome in OUTCOMES - {"skipped", "cancelled"})
         success = group.get("success", 0)
         rate = 100 * success / attempted if attempted else 0
         print(f"{platform}/{provider:28} {group.get('wins', 0):7} {success:7} {attempted:7} {rate:8.1f} "
-              f"{group.get('fault', 0):6} {group.get('quota', 0):5} {group.get('skipped', 0):8} "
+              f"{group.get('fault', 0):6} {group.get('quota', 0):5} {group.get('private', 0):5} "
+              f"{group.get('no_media', 0):4} {group.get('error', 0):4} {group.get('skipped', 0):8} "
               f"{group.get('p50_ms', 0):7} {group.get('p95_ms', 0):7}")
     quota_rows = metrics.quota_exhaustion_summary(args.hours)
     if quota_rows:
