@@ -6,6 +6,7 @@ import asyncio
 import io
 import logging
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,6 +16,32 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 from .http import shared_client
 
 LOG = logging.getLogger(__name__)
+# X post metadata is needed twice for one delivery (card + direct download).
+# The normalize pass merges several public APIs, so reuse the result briefly.
+_X_POST_CACHE: dict[str, tuple[float, dict, bool]] = {}
+X_POST_CACHE_TTL = 45.0
+
+
+def _cached_post(post_id: str, *, enrich_quotes: bool) -> dict | None:
+    entry = _X_POST_CACHE.get(post_id)
+    if entry is None:
+        return None
+    stamp, post, enriched = entry
+    if time.monotonic() - stamp > X_POST_CACHE_TTL:
+        _X_POST_CACHE.pop(post_id, None)
+        return None
+    # A cheap non-enriched result cannot satisfy a caller that wants quotes.
+    return post if enriched or not enrich_quotes else None
+
+
+def _remember_post(post_id: str, post: dict, *, enrich_quotes: bool) -> None:
+    now = time.monotonic()
+    for key, (stamp, _, _) in list(_X_POST_CACHE.items()):
+        if now - stamp > X_POST_CACHE_TTL:
+            _X_POST_CACHE.pop(key, None)
+    _X_POST_CACHE[post_id] = (now, post, enrich_quotes)
+
+
 def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = (
         [r"C:\Windows\Fonts\segoeuib.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
@@ -281,6 +308,9 @@ def _merge_post(base: dict | None, extra: dict | None) -> dict | None:
 async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None:
     if not re.fullmatch(r"\d{5,25}", post_id):
         return None
+    cached = _cached_post(post_id, enrich_quotes=enrich_quotes)
+    if cached is not None:
+        return cached
     sources = (
         ("X Syndication", "https://cdn.syndication.twimg.com/tweet-result"),
         ("VxTwitter", f"https://api.vxtwitter.com/i/status/{post_id}"),
@@ -336,6 +366,7 @@ async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None
                     merged["quote"] = _merge_post(quoted, full_quote)
             except (httpx.HTTPError, ValueError, TypeError) as exc:
                 LOG.info("Nested X quote unavailable for %s: %s", quoted_id, exc)
+        _remember_post(post_id, merged, enrich_quotes=enrich_quotes)
         return merged
 
 
