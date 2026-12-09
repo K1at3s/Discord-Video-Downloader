@@ -189,19 +189,33 @@ async def download_indownio(link: PostLink, folder: Path, max_bytes: int) -> tup
         return 0, _message(markup)
     async with shared_client(timeout=httpx.Timeout(40, connect=10), follow_redirects=True,
                                  trust_env=False, transport=httpx.AsyncHTTPTransport(retries=2)) as client:
-        count = 0
-        for index, (url, kind) in enumerate(urls, 1):
+        async def fetch(index: int, url: str, kind: str) -> bool:
             output = folder / f"indownio_{index}{_suffix(url, kind)}"
             if kind == "video":
                 raw = folder / f"indownio_{index}_raw.mp4"
                 try:
                     if await _stream(client, url, "instagram", raw, min(max_bytes * 4, 200 * 1024 * 1024)):
-                        if await fit_video(raw, output, max_bytes):
-                            count += 1
+                        return await fit_video(raw, output, max_bytes)
                 finally:
                     raw.unlink(missing_ok=True)
-            elif await _stream(client, url, "instagram", output, max_bytes):
-                count += 1
+                return False
+            return await _stream(client, url, "instagram", output, max_bytes)
+
+        items = [(index, url, kind) for index, (url, kind) in enumerate(urls, 1)]
+        if len(items) <= 1:
+            count = 0
+            for item in items:
+                if await fetch(*item):
+                    count += 1
+        else:
+            semaphore = asyncio.Semaphore(3)
+
+            async def limited_fetch(index: int, url: str, kind: str) -> bool:
+                async with semaphore:
+                    return await fetch(index, url, kind)
+
+            results = await asyncio.gather(*(limited_fetch(*item) for item in items), return_exceptions=True)
+            count = sum(1 for ok in results if ok is True)
         if count != len(urls):
             return 0, f"incomplete gallery ({count}/{len(urls)}); media may exceed upload limit"
         return count, ""

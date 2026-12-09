@@ -158,18 +158,25 @@ def _variants(playlist_url: str, content: str) -> list[str]:
 
 async def download_bluesky_media(post: BlueskyPost, folder: Path, max_bytes: int) -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
-    files: list[Path] = []
+    indexed = list(enumerate(post.media, 1))
+    results: dict[int, Path] = {}
     async with shared_client(timeout=httpx.Timeout(30, connect=5), follow_redirects=False,
                                  trust_env=False) as client:
-        for index, (kind, url) in enumerate(post.media, 1):
-            if kind == "image":
-                output = folder / f"bluesky_{index}.jpg"
+        image_slots = asyncio.Semaphore(3)
+
+        async def fetch_image(index: int, url: str) -> None:
+            output = folder / f"bluesky_{index}.jpg"
+            async with image_slots:
                 try:
                     if await _stream(client, url, "bluesky", output, max_bytes):
-                        files.append(output)
+                        results[index] = output
                 except httpx.HTTPError:
                     output.unlink(missing_ok=True)
-            elif kind == "video" and _video_url(url):
+
+        image_tasks = [asyncio.create_task(fetch_image(index, url))
+                       for index, (kind, url) in indexed if kind == "image"]
+        for index, (kind, url) in indexed:
+            if kind == "video" and _video_url(url):
                 output = folder / f"bluesky_{index}.mp4"
                 async with VIDEO_SLOTS:
                     candidates = [url]
@@ -182,10 +189,10 @@ async def download_bluesky_media(post: BlueskyPost, folder: Path, max_bytes: int
                                 timeout=120, folder=folder, max_total_bytes=max_bytes,
                             )
                             if code == 0 and output.is_file() and 0 < output.stat().st_size <= max_bytes:
-                                files.append(output)
+                                results[index] = output
                                 break
                         finally:
-                            if output not in files:
+                            if index not in results:
                                 output.unlink(missing_ok=True)
                         if not candidates and candidate == url:
                             try:
@@ -195,6 +202,8 @@ async def download_bluesky_media(post: BlueskyPost, folder: Path, max_bytes: int
                                 candidates = variants[1:] if len(variants) > 1 else variants
                             except httpx.HTTPError:
                                 pass
+        await asyncio.gather(*image_tasks)
+    files = [results[index] for index, _ in indexed if index in results]
     if len(files) != len(post.media):
         for file in files:
             file.unlink(missing_ok=True)

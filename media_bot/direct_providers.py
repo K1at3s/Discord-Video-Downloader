@@ -111,8 +111,9 @@ async def _stream_items(client: httpx.AsyncClient, urls: list[tuple[str, str]], 
             output = folder / f"{prefix}_{index}{_suffix(url, kind)}"
             return await _stream(client, url, platform, output, max_bytes)
 
-    results = await asyncio.gather(*(fetch(index, url, kind) for index, (url, kind) in enumerate(items, 1)))
-    return sum(1 for ok in results if ok)
+    results = await asyncio.gather(*(fetch(index, url, kind) for index, (url, kind) in enumerate(items, 1)),
+                                    return_exceptions=True)
+    return sum(1 for ok in results if ok is True)
 
 
 async def _facebook_page(client: httpx.AsyncClient, url: str) -> str:
