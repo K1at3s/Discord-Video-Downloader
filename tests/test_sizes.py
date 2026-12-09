@@ -52,6 +52,14 @@ class FakeClient:
 
 
 class SizesTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from media_bot.direct_providers import _REDDIT_MEDIA_CACHE
+        _REDDIT_MEDIA_CACHE.clear()
+
+    def tearDown(self):
+        from media_bot.direct_providers import _REDDIT_MEDIA_CACHE
+        _REDDIT_MEDIA_CACHE.clear()
+
     def test_length_from_headers(self):
         self.assertEqual(_length_from_headers({"content-length": "123"}), 123)
         self.assertEqual(_length_from_headers({"content-range": "bytes 0-0/456"}), 456)

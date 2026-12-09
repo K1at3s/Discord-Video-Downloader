@@ -9,14 +9,17 @@ import httpx
 
 from media_bot.direct_providers import (
     _facebook_page,
+    _REDDIT_MEDIA_CACHE,
     _stream,
     _suffix,
     allowed_media_url,
+    cached_reddit_media,
     canonical_facebook_post,
     download_direct,
     download_vxtwitter,
     facebook_media_urls,
     reddit_media_urls,
+    remember_reddit_media,
     tikwm_media_urls,
     vx_media_urls,
     x_media_urls,
@@ -70,6 +73,12 @@ class DirectProviderTests(unittest.TestCase):
 
 
 class RedditDirectTimeoutTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        _REDDIT_MEDIA_CACHE.clear()
+
+    def tearDown(self):
+        _REDDIT_MEDIA_CACHE.clear()
+
     async def test_legacy_json_has_short_timeout(self):
         requests = []
 
@@ -90,6 +99,30 @@ class RedditDirectTimeoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(count, 0)
         self.assertEqual(requests[0]["timeout"].connect, 1)
         self.assertEqual(requests[0]["timeout"].read, 2)
+
+    async def test_cached_estimate_skips_second_reddit_json_fetch(self):
+        remember_reddit_media("abc123", [("https://v.redd.it/a.mp4", "video")])
+        self.assertEqual(cached_reddit_media("abc123"), [("https://v.redd.it/a.mp4", "video")])
+        self.assertIsNone(cached_reddit_media("other"))
+        requests = []
+
+        class Client:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return None
+
+            async def get(self, url, **kwargs):
+                requests.append(url)
+                raise AssertionError("Reddit JSON should come from the estimate cache")
+
+        link = parse_link("https://www.reddit.com/r/test/comments/abc123/post/")
+        with patch("media_bot.direct_providers.shared_client", return_value=Client()), \
+             patch("media_bot.direct_providers._stream_items", AsyncMock(return_value=1)):
+            count, error = await download_direct(link, Path("unused"), 1024)
+        self.assertEqual((count, error), (1, ""))
+        self.assertEqual(requests, [])
 
 
 class StreamResponse:

@@ -84,7 +84,7 @@ async def estimate_reddit_media_bytes(link: PostLink, *, timeout: float = 4.0) -
     if link.platform != "reddit" or not link.post_id:
         return None
     try:
-        from .direct_providers import reddit_media_urls
+        from .direct_providers import reddit_media_urls, remember_reddit_media
 
         async with shared_client(
             timeout=httpx.Timeout(timeout, connect=min(2.0, timeout)),
@@ -99,6 +99,7 @@ async def estimate_reddit_media_bytes(link: PostLink, *, timeout: float = 4.0) -
             payload = response.json()
         data = payload[0]["data"]["children"][0]["data"]
         urls = [url for url, _kind in reddit_media_urls(data)]
+        remember_reddit_media(link.post_id, urls)
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
         return None
     return await estimate_urls_bytes(urls, timeout=timeout)
