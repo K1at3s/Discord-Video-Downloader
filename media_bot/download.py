@@ -427,7 +427,21 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                 await _emit_stream_files(name, files, allow_claim=True)
                 return files, name
             fault = provider_fault(error)
-            opened = BREAKERS.failure(name, link.platform) if fault else None
+            # Permanent errors (4xx client errors, "unsupported platform", etc.) should
+            # immediately trigger circuit breaker cooldown to prevent retries in the same session.
+            _is_permanent = False
+            if isinstance(error, str):
+                _is_permanent = bool(re.search(r"\b(?:400|401|403|404|429)\b", error.casefold()))
+                if not _is_permanent:
+                    _is_permanent = bool(re.search(r"\bunsupported platform\b|301|moved permanently", error.casefold()))
+            elif hasattr(error, 'response') and hasattr(error.response, 'status_code'):
+                _is_permanent = error.response.status_code in (400, 401, 403, 404, 429)
+
+            if _is_permanent:
+                BREAKERS.failure(name, link.platform, permanent=True)
+                opened = True
+            else:
+                opened = BREAKERS.failure(name, link.platform) if fault else None
             if opened is None:
                 BREAKERS.neutral(name, link.platform)
             elif opened:
@@ -456,7 +470,22 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
             failures.append(name)
         except Exception as exc:
             fault = provider_fault(exc)
-            opened = BREAKERS.failure(name, link.platform) if fault else None
+            # Permanent errors (4xx client errors, "unsupported platform", etc.) should
+            # immediately trigger circuit breaker cooldown to prevent retries in the same session.
+            _is_permanent = False
+            if isinstance(exc, str):
+                _is_permanent = bool(re.search(r"\b(?:400|401|403|404|429)\b", exc.casefold()))
+                if not _is_permanent:
+                    _is_permanent = bool(re.search(r"\bunsupported platform\b|301|moved permanently", exc.casefold()))
+            elif hasattr(exc, 'response') and hasattr(exc.response, 'status_code'):
+                _is_permanent = exc.response.status_code in (400, 401, 403, 404, 429)
+
+            if _is_permanent:
+                BREAKERS.failure(name, link.platform, permanent=True)
+                fault = True  # ensure outcome is recorded as fault in metrics
+                opened = True
+            else:
+                opened = BREAKERS.failure(name, link.platform) if fault else None
             if opened is None:
                 BREAKERS.neutral(name, link.platform)
             elif opened:

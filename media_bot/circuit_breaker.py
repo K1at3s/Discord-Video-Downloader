@@ -44,13 +44,17 @@ class CircuitBreaker:
         with self._lock:
             self._states[(provider, platform)] = _State()
 
-    def failure(self, provider: str, platform: str) -> bool:
-        """Record a provider fault; return True if its circuit is now open."""
+    def failure(self, provider: str, platform: str, *, permanent: bool = False) -> bool:
+        """Record a provider fault; return True if its circuit is now open.
+
+        If ``permanent`` is True the circuit opens immediately (ignoring
+        ``max_failures``) and uses an extended cooldown.
+        """
         with self._lock:
             state = self._states.setdefault((provider, platform), _State())
             state.failures += 1
-            if state.probing or state.failures >= self.max_failures:
-                state.opened_until = self.clock() + self.cooldown
+            if state.probing or state.failures >= self.max_failures or permanent:
+                state.opened_until = self.clock() + (self.cooldown * 2 if permanent else self.cooldown)
                 state.probing = False
                 return True
             return False
