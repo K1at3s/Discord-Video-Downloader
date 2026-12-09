@@ -52,6 +52,44 @@ def suggest_choice(choice: str, max_bytes: int) -> str:
     return str(height) if str(height) in CHOICES else choice
 
 
+def suggest_quality(kind: str, width: int | None, height: int | None,
+                    duration: float | None, max_bytes: int) -> str:
+    """Generalized quality suggestion for image/video posts (IG/Reddit/X/YouTube).
+
+    Returns a textual quality hint that downstream providers can use to
+    pick a smaller variant upfront, avoiding downloads that will ultimately
+    be truncated or rejected.
+    """
+    mb = 1024 * 1024
+    # Video-first logic (youTube-style)
+    if duration is not None and duration > 0:
+        if height is not None:
+            if height >= 1080 and max_bytes < 45 * mb:
+                return "720"
+            if height >= 720 and max_bytes < 8 * mb:
+                return "360"
+            if height >= 360 and max_bytes < 3 * mb:
+                return "360"
+        # If we only have width, be conservative
+        if width is not None and width > 1920 and max_bytes < 15 * mb:
+            return "720"
+        return str(height) if height else "720"
+    # Image logic
+    if kind == "image":
+        if height is not None and width is not None:
+            pixels = height * width
+            if pixels > 4_000_000 and max_bytes < 8 * mb:
+                return "small"  # downsized variant
+            if pixels > 2_000_000 and max_bytes < 3 * mb:
+                return "small"
+        return "original"
+    # Fallback
+    return "original"
+
+
+CHOICES = {"mp3", "360", "720", "1080"}
+
+
 async def fetch_youtube_meta(url: str) -> tuple[str | None, str | None]:
     """Return ``(title, channel)`` from the public oEmbed endpoint (no API key)."""
     try:
