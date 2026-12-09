@@ -6,12 +6,14 @@ from unittest.mock import patch
 from PIL import ImageFont
 
 from media_bot.x_card import (
+    _X_POST_CACHE,
     _count,
     _first_metric,
     _font,
     _merge_post,
     _metric,
     _wrap,
+    fetch_post,
     normalize_fxtwitter,
     normalize_syndication,
     normalize_vxtwitter,
@@ -264,6 +266,52 @@ class MergePostTests(unittest.TestCase):
     def test_non_dict_quotes_are_dropped(self):
         merged = _merge_post({"quote": "text"}, {"quote": None})
         self.assertEqual(merged["quote"], "text")
+
+
+class FetchPostCacheTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        _X_POST_CACHE.clear()
+
+    def tearDown(self):
+        _X_POST_CACHE.clear()
+
+    async def test_fetch_post_reuses_recent_result(self):
+        calls = []
+        payload = {"text": "Merhaba", "id_str": "123456", "user": {"name": "A"}, "mediaDetails": []}
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return payload
+
+        class Client:
+            async def get(self, url, params=None):
+                calls.append(url)
+                return Response()
+
+        class Context:
+            async def __aenter__(self):
+                return Client()
+
+            async def __aexit__(self, *_args):
+                return False
+
+        with patch("media_bot.x_card.shared_client", return_value=Context()):
+            enriched = await fetch_post("123456")
+            plain = await fetch_post("123456", enrich_quotes=False)
+            self.assertIs(plain, enriched)
+            self.assertEqual(len(calls), 8)
+            # A plain result cannot satisfy an enriched caller, so it refetches.
+            plain_first = await fetch_post("654321", enrich_quotes=False)
+            self.assertIsNotNone(plain_first)
+            self.assertEqual(len(calls), 16)
+            await fetch_post("654321")
+            self.assertEqual(len(calls), 24)
+
+    async def test_fetch_post_rejects_non_numeric_ids(self):
+        self.assertIsNone(await fetch_post("not-a-tweet"))
 
 
 if __name__ == "__main__":

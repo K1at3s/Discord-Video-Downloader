@@ -224,6 +224,7 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
   - [ ] `direct_providers` / web indirmelerde HEAD veya küçük range probe ile 404/private/oversize erken tespiti.
   - [x] Cobalt akışı `Content-Length` ile limit üstü dosyayı indirmeden reddediyor; metin/JSON yanıtları da baştan eleniyor.
   - [x] Reddit boyut tahmini ile indirme aynı `.json` yanıtını 60 sn boyunca paylaşıyor; indirme ikinci kez Reddit API’sine gitmiyor.
+  - [x] X gönderi meta verisi kart ve indirme için tek sefer çekiliyor; sonuç 45 sn cache’leniyor (8 sağlayıcılı birleştirme tekrarı yok).
   - Büyük dosyada Discord limitine göre en küçük/uygun kaliteyi daha erken seç (IG/Reddit/X).
   - [x] Host bazlı retry/connection reuse: direct ve Bluesky istemcilerinde geçici bağlantı hatalarına 2 deneme, istemciler imza bazında yeniden kullanılıyor.
 
