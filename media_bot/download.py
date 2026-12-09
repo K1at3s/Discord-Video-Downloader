@@ -233,6 +233,10 @@ def provider_skip(link: PostLink, name: str) -> bool:
     if name == "direct" and link.platform == "douyin" and "/note/" in path:
         # The direct Douyin page extractor only handles /video/ posts.
         return True
+    if link.platform == "instagram" and re.search(r"/(?:stories|highlights)/", path):
+        # Story/highlight links are not post pages, so post-only routes cannot win.
+        if name in {"embed", "instaloader"}:
+            return True
     if name == "threads-page" and link.platform == "threads" and re.search(r"/(?:share|t|s)/", link.url):
         # A short URL has no post page to parse until it is resolved.
         return True

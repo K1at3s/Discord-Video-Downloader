@@ -207,7 +207,8 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
 
 - [~] **Erken eleme / skip kuralları** (kısmi)
   - [x] TikTok `/photo/` -> yt-dlp, Reddit `/gallery/` -> yt-dlp, Douyin `/note/` -> direct, Threads short link -> threads-page atlanıyor.
-  - [ ] Reddit `gifv`/image hostlarında gereksiz yt-dlp; IG story/highlight dışı postlarda story-only provider’ları denememe.
+  - [x] Instagram story/highlight linklerinde post-only `embed`/`instaloader` atlanıyor.
+  - [ ] Reddit `gifv`/image hostlarında gereksiz yt-dlp.
 
 - [x] **Sağlayıcı bazlı hard fail-fast / cooldown**
   - `cobalt 400/401/404`, `tiktokio 301/404`, `unsupported platform` gibi kalıcı hatalarda aynı oturumda tekrar denemeyi kes + circuit breaker/cooldown süresini uzat.
