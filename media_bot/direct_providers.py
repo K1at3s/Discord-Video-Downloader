@@ -6,6 +6,7 @@ import asyncio
 import html
 import logging
 import re
+import time
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -19,6 +20,29 @@ from .x_card import fetch_post
 
 LOG = logging.getLogger(__name__)
 LIMIT = MAX_MEDIA_ITEMS
+# The bot estimates Reddit media sizes right before downloading; keep the JSON
+# result briefly so the download does not fetch the same post a second time.
+_REDDIT_MEDIA_CACHE: dict[str, tuple[float, list[tuple[str, str]]]] = {}
+REDDIT_CACHE_TTL = 60.0
+
+
+def remember_reddit_media(post_id: str, urls: list[tuple[str, str]]) -> None:
+    now = time.monotonic()
+    for key, (stamp, _) in list(_REDDIT_MEDIA_CACHE.items()):
+        if now - stamp > REDDIT_CACHE_TTL:
+            _REDDIT_MEDIA_CACHE.pop(key, None)
+    _REDDIT_MEDIA_CACHE[post_id] = (now, urls)
+
+
+def cached_reddit_media(post_id: str) -> list[tuple[str, str]] | None:
+    entry = _REDDIT_MEDIA_CACHE.get(post_id)
+    if entry is None:
+        return None
+    stamp, urls = entry
+    if time.monotonic() - stamp > REDDIT_CACHE_TTL:
+        _REDDIT_MEDIA_CACHE.pop(post_id, None)
+        return None
+    return urls
 USER_AGENT = "DiscordMediaBot/1.0 (public post media; contact server administrator)"
 MEDIA_HOSTS = {
     "gendownload": ("gendownload.com",),
@@ -255,12 +279,15 @@ async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple
                 if not match:
                     return 0, "unsupported Reddit URL"
                 post_id = next(group for group in match.groups() if group)
-                response = await client.get(f"https://www.reddit.com/comments/{post_id}.json",
-                                            params={"raw_json": "1"}, timeout=httpx.Timeout(2, connect=1))
-                response.raise_for_status()
-                payload = response.json()
-                data = payload[0]["data"]["children"][0]["data"]
-                urls = reddit_media_urls(data)
+                urls = cached_reddit_media(post_id)
+                if urls is None:
+                    response = await client.get(f"https://www.reddit.com/comments/{post_id}.json",
+                                                params={"raw_json": "1"}, timeout=httpx.Timeout(2, connect=1))
+                    response.raise_for_status()
+                    payload = response.json()
+                    data = payload[0]["data"]["children"][0]["data"]
+                    urls = reddit_media_urls(data)
+                    remember_reddit_media(post_id, urls)
             elif link.platform == "tiktok":
                 response = await client.post("https://www.tikwm.com/api/", data={"url": link.url, "hd": "1"})
                 response.raise_for_status()
