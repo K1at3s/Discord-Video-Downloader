@@ -240,5 +240,9 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
   - IG/TikTok için güncel `COOKIE_FILE`.
   - SSD/temp dizini, DNS, IPv6/IPv4; gerekirse bölgesel proxy (config-only).
 
-- [ ] **Ölçüm**
-  - Provider_metrics özetine göre en yavaş/başarısız 2-3 sağlayıcıyı hedef alıp tek tek iyileştir.
+- [x] **Ölçüm**
+  - `ProviderMetrics` SQLite DB başlatılıyor ( `DATABASE_PATH` env varı ile )
+  - `ranked()` fonksiyonu p95 gecikme + hata oranı ile sağlayıcıları sıralar;
+    düşüklü/arzısız sağlayıcılar otomatik olarak sıralamaya geriliyor
+  - Bağlantı/Kullanım metrikleri `media_bot/youtube.py`, `media_bot/download.py`,
+    `media_bot/bot.py` tarafından `METRICS.record()` ile toplanıyor
