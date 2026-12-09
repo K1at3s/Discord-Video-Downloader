@@ -2,11 +2,12 @@ import ssl
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from media_bot.circuit_breaker import CircuitBreaker, provider_fault
+from media_bot.circuit_breaker import CircuitBreaker, is_permanent_error, provider_fault
 from media_bot.download import DownloadError, download_media
 from media_bot.links import PostLink
 
@@ -65,6 +66,36 @@ class CircuitBreakerTests(unittest.TestCase):
                       "This post is private", "HTTP 429", "no usable media", None):
             with self.subTest(error=repr(error)):
                 self.assertFalse(provider_fault(error))
+
+    def test_permanent_error_classification(self):
+        for error in (
+            "HTTP Error 400: Bad Request", "HTTP 401", "403 Forbidden",
+            "404 Not Found", "429 Too Many Requests", "301 Moved Permanently",
+            "unsupported platform",
+            httpx.HTTPStatusError("bad", request=httpx.Request("GET", "https://x"),
+                                  response=httpx.Response(404)),
+            SimpleNamespace(response=SimpleNamespace(status_code=400)),
+        ):
+            with self.subTest(error=repr(error)):
+                self.assertTrue(is_permanent_error(error))
+        for error in (
+            None, "timed out", "HTTP Error 503", "login required",
+            "This post is private", "no usable media",
+            httpx.HTTPStatusError("bad", request=httpx.Request("GET", "https://x"),
+                                  response=httpx.Response(503)),
+        ):
+            with self.subTest(error=repr(error)):
+                self.assertFalse(is_permanent_error(error))
+
+    def test_permanent_failure_opens_circuit_immediately(self):
+        now = [10.0]
+        breaker = CircuitBreaker(max_failures=3, cooldown=120, clock=lambda: now[0])
+        self.assertTrue(breaker.allow("cobalt", "tiktok"))
+        self.assertTrue(breaker.failure("cobalt", "tiktok", permanent=True))
+        self.assertFalse(breaker.allow("cobalt", "tiktok"))
+        # Extended cooldown: a normal cooldown of 120s would have expired at 130.
+        now[0] = 140.0
+        self.assertFalse(breaker.allow("cobalt", "tiktok"))
 
 
 class CircuitBreakerIntegrationTests(unittest.IsolatedAsyncioTestCase):

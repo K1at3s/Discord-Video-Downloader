@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import provider_memory
-from .circuit_breaker import BREAKERS, provider_fault
+from .circuit_breaker import BREAKERS, is_permanent_error, provider_fault
 from .cobalt import download_cobalt
 from .cookiefile import netscape_jar
 from .direct_providers import (
@@ -333,26 +333,30 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
         await on_file(to_send)
         return True
 
-    async def _stream_ready(target: Path, sizes: dict[Path, tuple[int, float]]) -> list[Path]:
+    async def _stream_ready(target: Path, sizes: dict[Path, tuple[int, float]]) -> tuple[list[Path], int]:
+        """Return stable files and total tracked bytes in a single stat pass."""
         now = time.monotonic()
         ready: list[Path] = []
+        total_bytes = 0
         for path in target.rglob("*"):
             if not path.is_file() or path.suffix.lower() not in MEDIA_SUFFIXES:
                 continue
             try:
-                size = path.stat().st_size
+                stat = path.stat()
             except OSError:
                 continue
+            size = stat.st_size
             if size <= 0 or size > max_bytes:
                 continue
+            total_bytes += size
             prev = sizes.get(path)
             if not prev or prev[0] != size:
                 sizes[path] = (size, now)
                 continue
             if now - prev[1] >= 1.0:
-                ready.append(path)
-        ready.sort(key=lambda p: (p.stat().st_mtime, str(p)))
-        return ready
+                ready.append((stat.st_mtime, str(path), path))
+        ready.sort()
+        return [item[2] for item in ready], total_bytes
 
     async def attempt(name: str, *, stream: bool | None = None,
                       allow_claim: bool = True) -> tuple[list[Path], str] | None:
@@ -376,16 +380,10 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                 sizes: dict[Path, tuple[int, float]] = {}
                 try:
                     while not exec_task.done():
-                        ready = await _stream_ready(target, sizes)
+                        ready, total_bytes = await _stream_ready(target, sizes)
                         if ready:
                             await _emit_stream_files(name, ready, allow_claim=allow_claim)
-                        if sizes:
-                            total_bytes = 0
-                            for tracked in sizes:
-                                try:
-                                    total_bytes += tracked.stat().st_size
-                                except OSError:
-                                    pass
+                        if total_bytes:
                             prev = stream_progress.get(name, (0, 0.0))
                             if total_bytes >= prev[0]:
                                 stream_progress[name] = (max(total_bytes, prev[0]), time.monotonic())
@@ -400,7 +398,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                 except BaseException:
                     raise
                 # Emit files that were already stable by completion time.
-                ready = await _stream_ready(target, sizes)
+                ready, _ = await _stream_ready(target, sizes)
                 if ready:
                     await _emit_stream_files(name, ready, allow_claim=allow_claim)
             else:
@@ -427,16 +425,9 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                 await _emit_stream_files(name, files, allow_claim=True)
                 return files, name
             fault = provider_fault(error)
-            # Permanent errors (4xx client errors, "unsupported platform", etc.) should
-            # immediately trigger circuit breaker cooldown to prevent retries in the same session.
-            _is_permanent = False
-            if isinstance(error, str):
-                _is_permanent = bool(re.search(r"\b(?:400|401|403|404|429)\b", error.casefold()))
-                if not _is_permanent:
-                    _is_permanent = bool(re.search(r"\bunsupported platform\b|301|moved permanently", error.casefold()))
-            elif hasattr(error, 'response') and hasattr(error.response, 'status_code'):
-                _is_permanent = error.response.status_code in (400, 401, 403, 404, 429)
-
+            # Permanent errors (4xx, "unsupported platform", etc.) open the
+            # circuit immediately to prevent retries in the same session.
+            _is_permanent = is_permanent_error(error)
             if _is_permanent:
                 BREAKERS.failure(name, link.platform, permanent=True)
                 opened = True
@@ -470,16 +461,9 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
             failures.append(name)
         except Exception as exc:
             fault = provider_fault(exc)
-            # Permanent errors (4xx client errors, "unsupported platform", etc.) should
-            # immediately trigger circuit breaker cooldown to prevent retries in the same session.
-            _is_permanent = False
-            if isinstance(exc, str):
-                _is_permanent = bool(re.search(r"\b(?:400|401|403|404|429)\b", exc.casefold()))
-                if not _is_permanent:
-                    _is_permanent = bool(re.search(r"\bunsupported platform\b|301|moved permanently", exc.casefold()))
-            elif hasattr(exc, 'response') and hasattr(exc.response, 'status_code'):
-                _is_permanent = exc.response.status_code in (400, 401, 403, 404, 429)
-
+            # Permanent errors (4xx, "unsupported platform", etc.) open the
+            # circuit immediately to prevent retries in the same session.
+            _is_permanent = is_permanent_error(exc)
             if _is_permanent:
                 BREAKERS.failure(name, link.platform, permanent=True)
                 fault = True  # ensure outcome is recorded as fault in metrics

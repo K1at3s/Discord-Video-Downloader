@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import provider_memory
-from .circuit_breaker import BREAKERS, provider_fault
+from .circuit_breaker import BREAKERS, is_permanent_error, provider_fault
 from .cobalt import download_cobalt
 from .direct_providers import _stream, allowed_media_url
 from .download import DownloadError, _run
@@ -55,7 +55,7 @@ def suggest_choice(choice: str, max_bytes: int) -> str:
 async def fetch_youtube_meta(url: str) -> tuple[str | None, str | None]:
     """Return ``(title, channel)`` from the public oEmbed endpoint (no API key)."""
     try:
-        async with shared_client(timeout=httpx.Timeout(8, connect=4), trust_env=False) as client:
+        async with shared_client(timeout=httpx.Timeout(6, connect=3), trust_env=False) as client:
             response = await client.get("https://www.youtube.com/oembed", params={"url": url, "format": "json"})
             response.raise_for_status()
             data = response.json()
@@ -141,7 +141,7 @@ async def _to_mp3(source: Path, target: Path, max_bytes: int) -> bool:
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
-        await asyncio.wait_for(proc.communicate(), timeout=90)
+        await asyncio.wait_for(proc.communicate(), timeout=60)
     except (TimeoutError, asyncio.CancelledError):
         proc.kill()
         await proc.communicate()
@@ -158,7 +158,7 @@ async def _gendownload(link: PostLink, folder: Path, choice: str, upload_limit: 
                         download_ceiling: int) -> tuple[int, str]:
     for attempt in range(2):
         try:
-            async with shared_client(timeout=httpx.Timeout(30, connect=5), follow_redirects=False, trust_env=False) as client:
+            async with shared_client(timeout=httpx.Timeout(15, connect=5), follow_redirects=False, trust_env=False) as client:
                 response = await client.post("https://gendownload.com/api/extract", json={"url": link.url})
                 response.raise_for_status()
                 options = gendownload_options(response.json(), choice, upload_limit)
@@ -188,7 +188,7 @@ async def _yt_dlp(link: PostLink, folder: Path, choice: str, upload_limit: int,
                    download_ceiling: int, cookie_file: Path | None) -> tuple[int, str]:
     base = [sys.executable, "-m", "yt_dlp", "--no-config", "--no-playlist",
                "--socket-timeout", "15",
-               "--retries", "3", "--fragment-retries", "3",
+               "--retries", "2", "--fragment-retries", "2", "--extractor-retries", "1",
                "--concurrent-fragments", "4", "--no-part",
                "--max-filesize", str(download_ceiling),
                "-o", str(folder / "youtube.%(ext)s")]
@@ -202,7 +202,7 @@ async def _yt_dlp(link: PostLink, folder: Path, choice: str, upload_limit: int,
         for client in ("tv,web_embedded", "web_embedded,web,tv", "web_safari,web_embedded,tv"):
             command = [*base, "--extractor-args", f"youtube:player-client={client}",
                        *audio_args, link.url]
-            last = await _run(command, timeout=90, folder=folder, max_total_bytes=download_ceiling * 2)
+            last = await _run(command, timeout=60, folder=folder, max_total_bytes=download_ceiling * 2)
             if last[0] == 0 or "HTTP Error 403" not in last[1]:
                 return last
             for partial in folder.glob("youtube.*"):
@@ -233,7 +233,7 @@ async def _yt_dlp(link: PostLink, folder: Path, choice: str, upload_limit: int,
             ]
             for formats in format_candidates:
                 command = [*base, "-f", formats, "--merge-output-format", "mp4", link.url]
-                code, error = await _run(command, timeout=180, folder=folder,
+                code, error = await _run(command, timeout=90, folder=folder,
                                          max_total_bytes=download_ceiling * 2)
                 last = (code, error)
                 if await _pick_uploadable(folder, choice, upload_limit, download_ceiling):
@@ -334,14 +334,14 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
             target.mkdir(parents=True, exist_ok=True)
             if name == "gendownload":
                 count, error = await asyncio.wait_for(
-                    _gendownload(link, target, choice, upload_limit, download_ceiling), timeout=120,
+                    _gendownload(link, target, choice, upload_limit, download_ceiling), timeout=60,
                 )
             elif name == "cobalt":
                 # Let cobalt download up to ceiling; compress to upload limit if needed.
                 count, error = await asyncio.wait_for(
                     download_cobalt(link.url, target, download_ceiling, cobalt_url, cobalt_key,
                                     audio=choice == "mp3", video_quality=720 if choice == "mp3" else int(choice)),
-                    timeout=150,
+                    timeout=45,
                 )
             else:
                 count, error = await _yt_dlp(link, target, choice, upload_limit, download_ceiling, cookie_file)
@@ -354,14 +354,16 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
                 LOG.info("YouTube %s from %s", choice, name)
                 return selected, name
             fault = provider_fault(error)
-            opened = BREAKERS.failure(name, "youtube") if fault else None
+            permanent = is_permanent_error(error)
+            opened = BREAKERS.failure(name, "youtube", permanent=permanent) if (fault or permanent) else None
             if opened is None:
                 BREAKERS.neutral(name, "youtube")
             elif opened:
                 LOG.warning("Provider cooldown opened: %s/youtube", name)
             reported = True
+            fault = fault or permanent
             outcome = ("fault" if fault else "private" if error and
-                       any(hint in error.casefold() for hint in ("private", "login", "403", "404")) else
+                       any(hint in error.casefold() for hint in ("private", "login")) else
                        "no_media" if not error else "error")
             await asyncio.to_thread(METRICS.record, "youtube", name, outcome, int((time.monotonic() - started) * 1000))
             failures.append(f"{name}: {error or 'uygun dosya yok'}")
