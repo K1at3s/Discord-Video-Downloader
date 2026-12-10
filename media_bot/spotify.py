@@ -1,4 +1,4 @@
-"""Match a Spotify track to a full-length public audio source."""
+"""Match a Spotify track or episode to a full-length public audio source."""
 
 from __future__ import annotations
 
@@ -19,9 +19,11 @@ from .links import PostLink
 
 @dataclass(frozen=True)
 class SpotifyTrack:
+    """Represents a Spotify track or episode."""
     title: str
     artists: str
     duration: int | None
+    is_episode: bool = False
 
 
 class _Meta(HTMLParser):
@@ -51,17 +53,20 @@ def parse_track_page(html: str) -> SpotifyTrack | None:
 
 
 async def fetch_track(link: PostLink) -> SpotifyTrack:
-    if not re.fullmatch(r"https://open\.spotify\.com/track/[A-Za-z0-9]+", link.url):
-        raise DownloadError("Yalnızca tekil Spotify parça bağlantıları destekleniyor.")
+    if not re.fullmatch(r"https://open\.spotify\.com/(track|episode)/[A-Za-z0-9]+", link.url):
+        raise DownloadError("Spotify tekil parça veya bölüm bağlantısı gerekli.")
     try:
         async with shared_client(timeout=httpx.Timeout(10, connect=4), trust_env=False) as client:
             response = await client.get(link.url)
             response.raise_for_status()
         track = parse_track_page(response.text)
     except (httpx.HTTPError, ValueError) as exc:
-        raise DownloadError("Spotify parça bilgisi alınamadı.") from exc
+        raise DownloadError("Spotify parça/bilgi alınamadı.") from exc
     if track is None:
         raise DownloadError("Spotify parça ve sanatçı bilgisi bulunamadı.")
+    # Determine if this is an episode based on the URL path
+    is_episode = "/episode/" in link.url.lower()
+    track.is_episode = is_episode
     return track
 
 
@@ -103,6 +108,10 @@ def choose_match(entries: list[dict], track: SpotifyTrack) -> str | None:
 
 async def find_audio_source(track: SpotifyTrack) -> PostLink:
     query = f"{track.artists} {track.title} official audio"[:300]
+    # If this is an episode, add "episode" to the search query to help surface
+    # the right video (many episode uploads include "episode" in the title).
+    if track.is_episode:
+        query = f"{track.title} {track.artists} episode official audio"[:300]
     command = [sys.executable, "-m", "yt_dlp", "--no-config", "--flat-playlist",
                "--dump-single-json", "--playlist-end", "8", f"ytsearch8:{query}"]
     proc = await asyncio.create_subprocess_exec(
