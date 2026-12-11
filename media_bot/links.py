@@ -121,8 +121,10 @@ def parse_link(raw: str) -> PostLink | None:
         if re.fullmatch(r"/(?:video|note)/\d+/?", path) or (host.startswith("v.") and re.fullmatch(r"/[A-Za-z0-9]+/?", path)):
             return PostLink("douyin", clean)
     elif _host(host, "weibo.com") or _host(host, "weibo.cn"):
-        if re.fullmatch(r"/(?:\d+|[A-Za-z0-9_.-]+)/[A-Za-z0-9]+/?", path) or re.fullmatch(r"/status/[A-Za-z0-9]+/?", path):
-            return PostLink("weibo", clean)
+        match = (re.fullmatch(r"/(?:\d+|[A-Za-z0-9_.-]+)/([A-Za-z0-9]+)/?", path)
+                 or re.fullmatch(r"/status/([A-Za-z0-9]+)/?", path))
+        if match:
+            return PostLink("weibo", clean, match.group(1))
     elif _host(host, "streamable.com"):
         if re.fullmatch(r"/[A-Za-z0-9]+/?", path):
             return PostLink("streamable", clean, path.strip("/"))

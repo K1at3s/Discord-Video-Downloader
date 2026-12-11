@@ -54,6 +54,22 @@ Reddedilen adaylar (canlı yoklama sonuçları):
 - **Reddit alternatif JSON ana makineleri:** www/old/api/sh.reddit.com dördü de bu ağdan 403; mevcut sıralama değişmedi.
 - **SnapSave Facebook:** Sonuç, Dean Edwards paketleyici ile şifrelenmiş JavaScript döndürüyor ve zaman aşımına girdi; güvenilir bir ayrıştırıcı olmadığı için bağlanmadı.
 
+## Aralık 2026 üçüncü tur (11 Aralık 2026)
+
+Bu turda Scrapr çıkarıcılarının kalan adayları ve platformların kendi genel uçları yeniden yoklandı; yalnızca anahtarsız çalışan ve gerçek dosyayla doğrulanan iki rota bağlandı.
+
+| Yeni rota | Platform | Nasıl çalışır | Canlı doğrulama |
+| --- | --- | --- | --- |
+| `snaptik` | TikTok | SnapTik `/api/token` yanıtındaki AES-256-CBC ile şifreli matematik sorusu (anahtar `sha256("sn4pt1k_v3r1fy2026:<id>")`) çözülür; sonuç `X-Verify: <id>:<cevap>:<_e>:<_h>` başlığıyla `/api/extract` çağrılır. Cevap, sitenin JavaScript `+` semantiğiyle (string birleştirme dahil) hesaplanır. Doğrudan `rapidcdn.app` bağlantısı indirilir; `/api/hd` vekili tarayıcı dışı istemcilere 403 verdiği için yalnızca yedek alan olarak kalır. Sıra: SSSTik'ten hemen sonra. `cryptography` bağımlılığı yalnızca bu AES çözümü için eklendi. | Gerçek video indirildi (3,9 MB MP4) |
+| Weibo `direct` | Weibo | İkinci turda anonim `ok: -100` veren `ajax/statuses/show` yolu, gallery-dl'nin ziyaretçi tarifesiyle aşıldı: `passport.weibo.com/visitor/genvisitor2` + `/visitor/visitor` anonim çerezleri alınır, ardından `ok: 1` yanıtından `mix_media_info` / `pic_ids`+`pic_infos` / `page_info.media_info` (playback_list) okunur. Küçük yükleme limitlerinde 720p ve altı varyant tercih edilir; medya CDN'i `weibo.com` Referer'ı ister, `http` adresler `https`e yükseltilir. Sıra: artık ilk rota, sonra gallery-dl ve yt-dlp. | Gerçek 918 sn'lik video 200 MB sınırıyla eksiksiz indirildi (118 MB MP4); limit altındaki varyant seçimi birim testlerle doğrulandı |
+
+Bu turda elenen adaylar (canlı yoklama sonuçları):
+
+- **Savetik / SnapInsta / FDown:** Savetik Puppeteer akışı istiyor; SnapInsta ve FDown ana sayfaları Cloudflare meydan okuması dönüyor.
+- **MusicalDown:** Gizli form alanlarıyla bile sonuç sayfasında medya bağlantısı üretilmiyor.
+- **Spotimate (Spotify):** Bölüm bağlantısı `error_url` alıyor; Spotify akışı YouTube eşleşmesi üzerinden cookie'siz sürüyor. `ytmsearch:` önekinin kurulu yt-dlp sürümünde arama çıkarıcısı olmadığı (boş sonuç) ve Music arama URL'sinin düz sonuçlarının süre içermediği görüldü; bu yedek ertelendi.
+- **Reddit alternatif JSON hostları:** `curl_cffi` Chrome taklidiyle de 403; IP duvarı sürüyor, sıralama değişmedi.
+
 ## YouTube seçimi
 
 [Discord Components V2](https://discord.com/developers/docs/components/overview) düğmeleri Python tarafında [discord.py `LayoutView`](https://discordpy.readthedocs.io/en/stable/interactions/api.html#discord.ui.LayoutView) ile kuruldu. MP3, 360p, 720p ve 1080p seçenekleri bağlantıyı paylaşana gösterilir.

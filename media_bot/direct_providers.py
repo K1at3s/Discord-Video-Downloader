@@ -60,6 +60,8 @@ MEDIA_HOSTS = {
     "streamable": ("streamable.com",),
     "douyin": ("douyin.com", "douyinvod.com", "douyinpic.com", "byteimg.com", "byteoversea.com", "snssdk.com"),
     "ssstik": ("tikcdn.io",),
+    "snaptik": ("snaptik.app", "rapidcdn.app", "tiktokcdn.com", "tiktokcdn-us.com",
+                "tiktokcdn-eu.com", "tiktokv.com", "byteoversea.com"),
     "fastdl": ("snapcdn.app", "rapidcdn.app", "cdninstagram.com", "fbcdn.net"),
     "threadster": ("acxcdn.com", "cdninstagram.com", "fbcdn.net"),
     "tvd": ("twimg.com",),
@@ -350,12 +352,155 @@ def facebook_media_urls(page: str, path: str) -> list[tuple[str, str]]:
     return found
 
 
+WEIBO_VISITOR_VERSION = "20250916"
+
+
+def _https_url(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    url = value.strip()
+    return "https://" + url[7:] if url.startswith("http://") else url
+
+
+def _weibo_allowed_url(value: object) -> str:
+    url = _https_url(value)
+    return url if url and allowed_media_url(url, "weibo") else ""
+
+
+def _weibo_video_url(info: object, max_bytes: int | None = None) -> str:
+    if not isinstance(info, dict):
+        return ""
+    playback = info.get("playback_list")
+    if isinstance(playback, list):
+        candidates: list[tuple[float, int, str]] = []
+        for index, entry in enumerate(playback):
+            if not isinstance(entry, dict):
+                continue
+            quality = ((entry.get("meta") or {}).get("quality_index")
+                       if isinstance(entry.get("meta"), dict) else 0)
+            quality_value = quality if isinstance(quality, (int, float)) and not isinstance(quality, bool) else 0
+            play_info = entry.get("play_info") if isinstance(entry.get("play_info"), dict) else {}
+            url = _weibo_allowed_url(play_info.get("url") or entry.get("url"))
+            # The scrubber preview carries no quality_index; never pick it
+            # over a real playback variant.
+            if url and quality_value > 0:
+                candidates.append((float(quality_value), index, url))
+        if candidates:
+            # Small upload limits: a 720p file fits far more often than the
+            # top variant. Still return the lowest variant when only the
+            # top one exists, which may itself fit a short clip.
+            if max_bytes is not None and max_bytes <= 50 * 1024 * 1024:
+                eligible = [candidate for candidate in candidates if candidate[0] <= 720]
+                return (max(eligible) if eligible else min(candidates))[2]
+            return max(candidates)[2]
+    for key in ("replay_hd", "stream_url_hd", "mp4_720p_mp4", "mp4_hd_url",
+                "inch_5_5_mp4_hd", "inch_5_mp4_hd", "inch_4_mp4_hd",
+                "stream_url", "mp4_sd_url"):
+        url = _weibo_allowed_url(info.get(key))
+        if url:
+            return url
+    return ""
+
+
+def _weibo_picture_url(value: object) -> str:
+    if isinstance(value, dict):
+        for key in ("url", "pic_src", "src", "image"):
+            url = _weibo_allowed_url(value.get(key))
+            if url:
+                return url
+        return ""
+    return _weibo_allowed_url(value)
+
+
+def weibo_media_urls(payload: object, max_bytes: int | None = None) -> list[tuple[str, str]]:
+    """Read video/picture media from a Weibo ``statuses/show`` payload."""
+    if not isinstance(payload, dict) or payload.get("ok") != 1:
+        return []
+    found: list[tuple[str, str]] = []
+
+    def add(url: str, kind: str) -> None:
+        if url and (url, kind) not in found and len(found) < LIMIT:
+            found.append((url, kind))
+
+    mixed = payload.get("mix_media_info") if isinstance(payload.get("mix_media_info"), dict) else {}
+    mixed_items = mixed.get("items") if isinstance(mixed, dict) else None
+    if isinstance(mixed_items, list):
+        for item in mixed_items:
+            if not isinstance(item, dict):
+                continue
+            data = item.get("data") if isinstance(item.get("data"), dict) else {}
+            if item.get("type") == "video":
+                add(_weibo_video_url(data.get("media_info"), max_bytes), "video")
+            elif item.get("type") == "pic":
+                add(_weibo_picture_url(data.get("largest")), "photo")
+        if found:
+            return found
+
+    pic_ids = payload.get("pic_ids") if isinstance(payload.get("pic_ids"), list) else []
+    pic_infos = payload.get("pic_infos") if isinstance(payload.get("pic_infos"), dict) else {}
+    for pic_id in pic_ids:
+        pic = pic_infos.get(pic_id) if isinstance(pic_infos, dict) else None
+        if not isinstance(pic, dict):
+            continue
+        if pic.get("type") == "gif" and pic.get("video"):
+            add(_weibo_allowed_url(pic.get("video")), "video")
+        else:
+            add(_weibo_picture_url(pic.get("largest")), "photo")
+
+    page_info = payload.get("page_info") if isinstance(payload.get("page_info"), dict) else {}
+    add(_weibo_video_url(page_info.get("media_info"), max_bytes), "video")
+    return found
+
+
+def weibo_status_id(link: PostLink) -> str:
+    if link.post_id:
+        return link.post_id
+    segments = [segment for segment in urlsplit(link.url).path.split("/") if segment]
+    return segments[-1] if segments else ""
+
+
+async def _prime_weibo_visitor(client: httpx.AsyncClient, link: PostLink) -> None:
+    """Mint the anonymous visitor cookies the public ajax API requires.
+
+    ``statuses/show`` answers ``ok: -100`` without them. The shared client
+    keeps the cookies for the following request on the same connection pool.
+    A failure here is not fatal: the caller still tries the API once.
+    """
+    try:
+        response = await client.post(
+            "https://passport.weibo.com/visitor/genvisitor2",
+            data={"cb": "visitor_gray_callback", "ver": WEIBO_VISITOR_VERSION, "tid": "",
+                  "from": "weibo", "webdriver": "false", "return_url": "https://weibo.com/"},
+            headers={"Referer": "https://weibo.com/"})
+        response.raise_for_status()
+        start, end = response.text.find("("), response.text.rfind(")")
+        if start < 0 or end <= start:
+            return
+        payload = json.loads(response.text[start + 1:end])
+        visitor = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(visitor, dict) or not visitor.get("sub"):
+            return
+        response = await client.get(
+            "https://passport.weibo.com/visitor/visitor",
+            params={"a": "crossdomain", "t": visitor.get("tid"), "sp": visitor.get("subp"),
+                    "s": visitor.get("sub"), "from": "weibo", "_rand": "0.123456789",
+                    "url": link.url},
+            headers={"Referer": "https://weibo.com/"})
+        response.raise_for_status()
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        LOG.info("Weibo visitor cookie flow failed: %s", exc)
+
+
 async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple[int, str]:
     """Download via one platform-specific API or public-page extractor."""
     try:
         timeout = httpx.Timeout(30, connect=5)
+        headers = {"User-Agent": USER_AGENT}
+        if link.platform == "weibo":
+            # The video CDN answers 403 without a weibo.com Referer.
+            headers["Referer"] = "https://weibo.com/"
         async with shared_client(timeout=timeout, follow_redirects=False, trust_env=False,
-                                     headers={"User-Agent": USER_AGENT},
+                                     headers=headers,
                                      transport=httpx.AsyncHTTPTransport(retries=2)) as client:
             if link.platform == "x":
                 post = await fetch_post(link.post_id or "", enrich_quotes=False)
@@ -421,6 +566,17 @@ async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple
                         urls = [(candidate, "video")] if candidate and allowed_media_url(candidate, "douyin") else []
                     except (httpx.HTTPError, ValueError):
                         urls = []
+            elif link.platform == "weibo":
+                status_id = weibo_status_id(link)
+                if not status_id:
+                    return 0, "unsupported Weibo URL"
+                await _prime_weibo_visitor(client, link)
+                response = await client.get(
+                    "https://weibo.com/ajax/statuses/show",
+                    params={"id": status_id, "isGetLongText": "true"},
+                    headers={"Accept": "application/json", "Referer": "https://weibo.com/"})
+                response.raise_for_status()
+                urls = weibo_media_urls(response.json(), max_bytes)
             else:
                 return 0, "unsupported platform"
             count = await _stream_items(client, urls, link.platform, folder, max_bytes, "direct")

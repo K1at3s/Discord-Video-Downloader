@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import html
 import json
 import logging
@@ -31,6 +32,8 @@ BTCH_BASE = "https://btch-downloader-api-green.vercel.app"
 VETTE_BASE = "https://www.socialdownloader.space"
 THREADS_BASE = "https://threadsphotodownloader.com"
 SSSTIK_BASE = "https://ssstik.io"
+SNAPTIK_BASE = "https://snaptik.app"
+SNAPTIK_SALT = "sn4pt1k_v3r1fy2026"
 FASTDL_BASE = "https://fastdl.to"
 THREADSTER_BASE = "https://threadster.app"
 TVD_BASE = "https://twittervideodownloader.com"
@@ -361,6 +364,116 @@ def _tvd_urls(markup: str) -> list[tuple[str, str]]:
     return found[:MAX_MEDIA_ITEMS]
 
 
+def _js_int(value: object) -> int:
+    if isinstance(value, bool):
+        raise ValueError("invalid SnapTik challenge value")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            return int(text)
+        except ValueError:
+            return int(float(text))
+    raise ValueError("invalid SnapTik challenge value")
+
+
+def _js_add(left: object, right: object) -> object:
+    """JS ``+``: string concatenation when either operand is a string."""
+    if isinstance(left, str) or isinstance(right, str):
+        return f"{left}{right}"
+    return _js_int(left) + _js_int(right)
+
+
+def _snaptik_challenge_result(challenge: dict) -> str:
+    """Solve SnapTik's arithmetic verification challenge (JS semantics)."""
+    kind = challenge.get("t")
+    if kind == "b":
+        return str(((_js_int(challenge["a"]) ^ _js_int(challenge["b"])) >> _js_int(challenge["s"])) & 255)
+    if kind == "r":
+        total: object = 0
+        for item in challenge["n"]:
+            total = _js_add(total, item)
+        return str(_js_int(total) * 2 + 1)
+    if kind == "c":
+        word = challenge["w"]
+        if not isinstance(word, (str, list)):
+            raise ValueError("invalid SnapTik challenge")
+        char = word[_js_int(challenge["i"])]
+        if not isinstance(char, str) or len(char) != 1:
+            raise ValueError("invalid SnapTik challenge")
+        return str(ord(char) * _js_int(challenge["m"]))
+    if kind == "m":
+        return str((_js_int(_js_add(challenge["a"], challenge["b"])) % 100) * _js_int(challenge["c"]))
+    if kind == "n":
+        base = (_js_int(_js_add(challenge["a"], challenge["b"])) % 100) * _js_int(challenge["c"])
+        return str(_js_add(base, challenge["a"]))
+    raise ValueError("unknown SnapTik challenge")
+
+
+def _snaptik_decrypt_challenge(challenge_id: str, payload_b64: str) -> dict:
+    """AES-256-CBC-decrypt the token payload (key = sha256(salt:id))."""
+    try:
+        from cryptography.hazmat.primitives import padding
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    except ImportError as exc:  # pragma: no cover - requirements installs it
+        raise ValueError("cryptography unavailable") from exc
+    raw = base64.b64decode(payload_b64)
+    if len(raw) <= 16:
+        raise ValueError("invalid SnapTik token payload")
+    key = hashlib.sha256(f"{SNAPTIK_SALT}:{challenge_id}".encode()).digest()
+    decryptor = Cipher(algorithms.AES(key), modes.CBC(raw[:16])).decryptor()
+    padded = decryptor.update(raw[16:]) + decryptor.finalize()
+    unpadder = padding.PKCS7(128).unpadder()
+    plain = unpadder.update(padded) + unpadder.finalize()
+    challenge = json.loads(plain.decode("utf-8"))
+    if not isinstance(challenge, dict):
+        raise ValueError("invalid SnapTik challenge")
+    return challenge
+
+
+def _snaptik_urls(payload: object) -> list[tuple[str, str]]:
+    """SnapTik extract result: the direct rapidcdn link is reliable, while
+    the ``/api/hd`` proxy answers 403 to non-browser clients, so it is kept
+    only as a last resort. Photo posts expose an ``images`` list instead."""
+    if not isinstance(payload, dict) or payload.get("success") is not True:
+        return []
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return []
+
+    def media_url(value: object) -> str:
+        if isinstance(value, dict):
+            value = next((value.get(key) for key in ("url", "src", "image", "href")
+                          if isinstance(value.get(key), str)), "")
+        if not isinstance(value, str) or not value:
+            return ""
+        url = urljoin(SNAPTIK_BASE + "/", value)
+        return url if allowed_media_url(url, "snaptik") else ""
+
+    images: list[tuple[str, str]] = []
+    raw_images = data.get("images")
+    if isinstance(raw_images, list):
+        for item in raw_images[:MAX_MEDIA_ITEMS]:
+            url = media_url(item)
+            if url and (url, "photo") not in images:
+                images.append((url, "photo"))
+    if images:
+        return images
+    for key in ("imageUrl", "image_url", "photoUrl", "photo_url"):
+        url = media_url(data.get(key))
+        if url:
+            return [(url, "photo")]
+    # The watermarked field is deliberately not considered.
+    for key in ("downloadUrl", "sdDownloadUrl", "hdDownloadUrl", "url"):
+        url = media_url(data.get(key))
+        if url:
+            return [(url, "video")]
+    return []
+
+
 async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                        cookie_file: Path | None = None) -> tuple[int, str]:
     """Extract then stream a complete set; a partial set never wins the race."""
@@ -499,6 +612,38 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 response.raise_for_status()
                 urls = _ssstik_urls(response.text)
                 source = "ssstik"
+            elif name == "snaptik" and link.platform == "tiktok":
+                # SnapTik gates extraction behind a server-issued AES token:
+                # decrypt the arithmetic challenge, answer it, and send the
+                # result back in X-Verify as id:answer:_e:_h.
+                snaptik_headers = {"Origin": SNAPTIK_BASE, "Referer": SNAPTIK_BASE + "/",
+                                   "X-Requested-With": "XMLHttpRequest"}
+                token_response = await client.post(
+                    SNAPTIK_BASE + "/api/token", json={},
+                    headers={**snaptik_headers, "Content-Type": "application/json"})
+                token_response.raise_for_status()
+                token_payload = token_response.json()
+                challenge_id = str(token_payload.get("id") or "") if isinstance(token_payload, dict) else ""
+                token_b64 = str(token_payload.get("p") or "") if isinstance(token_payload, dict) else ""
+                if not challenge_id or not token_b64:
+                    return 0, "no verification token"
+                challenge = _snaptik_decrypt_challenge(challenge_id, token_b64)
+                marker_e = str(challenge.pop("_e", ""))
+                marker_h = str(challenge.pop("_h", ""))
+                x_verify = f"{challenge_id}:{_snaptik_challenge_result(challenge)}:{marker_e}:{marker_h}"
+                response = await client.get(
+                    SNAPTIK_BASE + "/api/extract",
+                    params={"url": link.url.split("?")[0]},
+                    headers={**snaptik_headers, "X-Verify": x_verify})
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict) or payload.get("success") is not True:
+                    message = ""
+                    if isinstance(payload, dict):
+                        message = str(payload.get("message") or payload.get("error") or "")
+                    return 0, message[:200] or "no usable media"
+                urls = _snaptik_urls(payload)
+                source = "snaptik"
             elif name == "fastdl" and link.platform == "instagram":
                 home = await client.get(FASTDL_BASE + "/en")
                 home.raise_for_status()

@@ -1,5 +1,13 @@
 # Görevler
 
+## Sağlayıcı araştırması üçüncü tur — 11 Aralık 2026
+
+- [x] **SnapTik (TikTok)** — AES challenge + JS semantikli cevap, `X-Verify` başlığı; doğrudan rapidcdn bağlantısı, SSSTik sonrası. Canlı doğrulandı (3,9 MB MP4). HD vekili 403 verdiği için son çare alanı olarak duruyor.
+- [x] **Weibo direct yolu** — ziyaretçi çerez akışı (`genvisitor2`/`visitor`) ile `statuses/show`; karışık medya, fotoğraf ve playback_list varyantları, küçük limitte 720p tercihi, Referer'lı CDN. Artık ilk rota. Canlı doğrulandı (gerçek video eksiksiz indi).
+- [x] **cryptography bağımlılığı** — SnapTik AES çözümü için `requirements.txt`'e eklendi.
+- [x] **Ölü adaylar elendi** — Savetik (Puppeteer), SnapInsta/FDown (Cloudflare), MusicalDown (medya bağlantısı yok), Spotimate (bölümde `error_url`), Reddit alternatif hostları (curl_cffi ile de 403). Ayrıntılar `PROVIDERS.md` üçüncü tur bölümünde.
+- [ ] **Spotify Music arama yedeği** — `ytmsearch:` öneki kurulu yt-dlp'de yok; Music URL sonuçlarında süre eksik. Daha iyi bir eşleştirme tasarımı gerek; ertelendi.
+
 ## Sağlayıcı araştırması ikinci tur — 11 Aralık 2026
 
 - [x] **SSSTik (TikTok)** — filigransız tikcdn bağlantısı; TikWM sonrası ikinci rota. Canlı doğrulandı.
@@ -9,7 +17,7 @@
 - [x] **Douyin SSR doğrudan yolu** — ttwid çerezli paylaşım sayfası `_ROUTER_DATA` ayrıştırması; `/note/` görsel gönderileri ve filigransız `play` adresi destekleniyor. Canlı doğrulandı.
 - [x] **Convert1s (YouTube/Spotify)** — iş + durum yoklama akışı; yalnızca başlangıç yanıtındaki `domain` ana makinesi kabul edilir. GenDownload sonrası, yt-dlp öncesi. Canlı doğrulandı (MP3 + 720p).
 - [x] **Ölü adaylar elendi** — TikTokIO (301), SaveTWT (422), TweeLoad (bağlantı yok), TikDownloader (Cloudflare), SpotiDown (podcast + reCAPTCHA), Weibo ajax (ok:-100), Reddit alternatif hostları (403), SnapSave FB (paketli JS). Ayrıntılar `PROVIDERS.md` ikinci tur bölümünde.
-- [ ] **Spotify `ytmsearch:` yedek motoru** — `find_audio_source` çoklu sorgu akışına YouTube Music araması eklenebilir; bu turda kapsam büyütülmemesi için ertelendi.
+- [ ] **Spotify `ytmsearch:` yedek motoru** — üçüncü turda yoklandı: önek kurulu yt-dlp'de yok, Music URL düz sonuçları süre içermiyor. Uygun tasarım bulunursa yeniden açılacak.
 
 ## Sağlayıcı araştırması güncellemesi — 11 Aralık 2026
 

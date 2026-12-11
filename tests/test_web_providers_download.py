@@ -533,3 +533,100 @@ class Round2ProviderTests(unittest.IsolatedAsyncioTestCase):
         sent = client.requests[1][2]["data"]
         self.assertEqual(sent["tweet"], "https://twitter.com/u/status/123")
         self.assertEqual(sent["csrfmiddlewaretoken"], "csrf1")
+
+
+class Round3ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _tmp(self):
+        import shutil
+        import tempfile
+
+        d = Path(tempfile.mkdtemp(prefix="wp3-"))
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        return d
+
+    def test_snaptik_challenge_solver_js_semantics(self):
+        from media_bot.web_providers import _snaptik_challenge_result
+
+        self.assertEqual(_snaptik_challenge_result({"t": "b", "a": 170, "b": 85, "s": 2}), "63")
+        # JS: 0+1=1, 1+"2"="12", "12"+3="123" -> 123*2+1
+        self.assertEqual(_snaptik_challenge_result({"t": "r", "n": [1, "2", 3]}), "247")
+        self.assertEqual(_snaptik_challenge_result({"t": "c", "w": "abc", "i": 1, "m": 3}), "294")
+        # JS: "1"+"2"="12" -> 12%100*3
+        self.assertEqual(_snaptik_challenge_result({"t": "m", "a": "1", "b": "2", "c": 3}), "36")
+        # JS: base 36 then 36+"1"="361"
+        self.assertEqual(_snaptik_challenge_result({"t": "n", "a": "1", "b": "2", "c": 3}), "361")
+        with self.assertRaises(ValueError):
+            _snaptik_challenge_result({"t": "unknown"})
+
+    def test_snaptik_decrypt_challenge(self):
+        import base64
+        import hashlib
+        import json as json_module
+        import os
+
+        from cryptography.hazmat.primitives import padding
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+        from media_bot.web_providers import _snaptik_decrypt_challenge
+
+        challenge = {"t": "b", "a": 12, "b": 3, "s": 1, "_e": "e", "_h": "h"}
+        padder = padding.PKCS7(128).padder()
+        plain = padder.update(json_module.dumps(challenge).encode()) + padder.finalize()
+        key = hashlib.sha256(b"sn4pt1k_v3r1fy2026:test-id").digest()
+        iv = os.urandom(16)
+        encryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
+        token = base64.b64encode(iv + encryptor.update(plain) + encryptor.finalize()).decode()
+        self.assertEqual(_snaptik_decrypt_challenge("test-id", token), challenge)
+
+    def test_snaptik_parser(self):
+        from media_bot.web_providers import _snaptik_urls
+
+        payload = {"success": True, "data": {
+            "type": "video",
+            "hdDownloadUrl": "/api/hd?token=hd1",
+            "downloadUrl": "https://d.rapidcdn.app/v2?token=sd1",
+            "wmDownloadUrl": "https://d.rapidcdn.app/v2?token=wm1",
+        }}
+        # The direct rapidcdn link wins over the HD proxy (403 for API clients).
+        self.assertEqual(_snaptik_urls(payload), [("https://d.rapidcdn.app/v2?token=sd1", "video")])
+
+        payload["data"].pop("downloadUrl")
+        self.assertEqual(_snaptik_urls(payload), [("https://snaptik.app/api/hd?token=hd1", "video")])
+
+        payload["data"].pop("hdDownloadUrl")
+        self.assertEqual(_snaptik_urls(payload), [])
+
+        photo_payload = {"success": True, "data": {"type": "image", "images": [
+            "https://v19e.tiktokcdn.com/a.jpg",
+            {"url": "https://evil.example/b.jpg"},
+            "https://p16.tiktokcdn-us.com/c.jpg",
+        ]}}
+        self.assertEqual(_snaptik_urls(photo_payload), [
+            ("https://v19e.tiktokcdn.com/a.jpg", "photo"),
+            ("https://p16.tiktokcdn-us.com/c.jpg", "photo"),
+        ])
+        self.assertEqual(_snaptik_urls({"success": False, "data": {}}), [])
+
+    async def test_snaptik_flow_sends_x_verify(self):
+        tmp = self._tmp()
+        link = PostLink("tiktok", "https://www.tiktok.com/@u/video/123", "123")
+        token = FakeResponse(json_data={"id": "id1", "p": "ignored"})
+        extract = FakeResponse(json_data={"success": True, "data": {
+            "type": "video", "downloadUrl": "https://d.rapidcdn.app/v2?token=sd1"}})
+        client = FakeClient(get=lambda *a, **k: extract, post=lambda *a, **k: token)
+        challenge = {"t": "m", "a": "1", "b": "2", "c": 3, "_e": "e1", "_h": "h1"}
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._snaptik_decrypt_challenge", return_value=challenge), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=lambda c, u, s, o, m: o.write_bytes(b"x") or True)):
+            count, err = await download_web("snaptik", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(client.requests[1][2]["params"]["url"], link.url)
+        self.assertEqual(client.requests[1][2]["headers"]["X-Verify"], "id1:36:e1:h1")
+
+        failed = FakeClient(get=lambda *a, **k: FakeResponse(json_data={"success": False, "message": "bad url"}),
+                            post=lambda *a, **k: token)
+        with patch("media_bot.web_providers.shared_client", return_value=failed), \
+             patch("media_bot.web_providers._snaptik_decrypt_challenge",
+                   return_value={"t": "b", "a": 170, "b": 85, "s": 2, "_e": "e", "_h": "h"}):
+            count, err = await download_web("snaptik", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "bad url"))
