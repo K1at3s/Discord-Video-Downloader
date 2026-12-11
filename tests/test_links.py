@@ -34,6 +34,10 @@ class LinkTests(unittest.TestCase):
                 self.assertEqual(link.platform, platform)
                 self.assertNotIn("ref=", link.url)
 
+    def test_weibo_status_id(self):
+        self.assertEqual(parse_link("https://weibo.com/7827771738/N4xlMvjhI").post_id, "N4xlMvjhI")
+        self.assertEqual(parse_link("https://m.weibo.cn/status/P3abcde").post_id, "P3abcde")
+
     def test_rejects_profiles_and_fake_domains(self):
         for url in ["https://x.com/user", "https://x.com.evil.test/user/status/123", "http://127.0.0.1/status/123", "https://instagram.com/user/", "https://bsky.app/profile/example.bsky.social"]:
             with self.subTest(url=url):

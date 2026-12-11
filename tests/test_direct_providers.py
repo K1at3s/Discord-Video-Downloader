@@ -1,3 +1,4 @@
+import json
 import shutil
 import tempfile
 import unittest
@@ -22,6 +23,8 @@ from media_bot.direct_providers import (
     reddit_media_urls,
     remember_reddit_media,
     tikwm_media_urls,
+    weibo_media_urls,
+    weibo_status_id,
     vx_media_urls,
     x_media_urls,
 )
@@ -95,6 +98,52 @@ class DirectProviderTests(unittest.TestCase):
         self.assertEqual(douyin_router_media("<html>no router data</html>"), [])
         self.assertEqual(douyin_router_media("<script>window._ROUTER_DATA = {bad json}</script>"), [])
 
+    def test_weibo_video_prefers_best_playback_and_forces_https(self):
+        payload = {"ok": 1, "page_info": {"media_info": {
+            "stream_url": "http://f.video.weibocdn.com/low.mp4",
+            "playback_list": [
+                {"meta": {"quality_index": 1}, "play_info": {"url": "http://f.video.weibocdn.com/low.mp4"}},
+                {"meta": {"quality_index": 3}, "play_info": {"url": "http://f.video.weibocdn.com/high.mp4"}},
+                {"meta": {"quality_index": 9}, "play_info": {"url": "https://evil.example/nope.mp4"}},
+            ]}}}
+        # The highest-quality *allowlisted* variant wins; http is upgraded.
+        self.assertEqual(weibo_media_urls(payload), [("https://f.video.weibocdn.com/high.mp4", "video")])
+
+        sized = {"ok": 1, "page_info": {"media_info": {"playback_list": [
+            {"meta": {"quality_index": 1080}, "play_info": {"url": "https://f.video.weibocdn.com/1080.mp4"}},
+            {"meta": {"quality_index": 720}, "play_info": {"url": "https://f.video.weibocdn.com/720.mp4"}},
+            {"meta": {"quality_index": 480}, "play_info": {"url": "https://f.video.weibocdn.com/480.mp4"}},
+        ]}}}
+        # With a small upload limit the 720p variant is preferred over 1080p.
+        self.assertEqual(weibo_media_urls(sized, 25 * 1024 * 1024),
+                         [("https://f.video.weibocdn.com/720.mp4", "video")])
+        self.assertEqual(weibo_media_urls(sized, 500 * 1024 * 1024),
+                         [("https://f.video.weibocdn.com/1080.mp4", "video")])
+
+    def test_weibo_pictures_in_pic_ids_order(self):
+        payload = {"ok": 1, "pic_ids": ["b", "a"], "pic_infos": {
+            "a": {"type": "pic", "largest": {"url": "http://wx1.sinaimg.cn/a.jpg"}},
+            "b": {"type": "pic", "largest": {"url": "https://wx2.sinaimg.cn/b.jpg"}},
+        }}
+        self.assertEqual(weibo_media_urls(payload), [
+            ("https://wx2.sinaimg.cn/b.jpg", "photo"),
+            ("https://wx1.sinaimg.cn/a.jpg", "photo"),
+        ])
+
+    def test_weibo_mixed_media_and_rejections(self):
+        payload = {"ok": 1, "mix_media_info": {"items": [
+            {"type": "pic", "data": {"largest": {"url": "https://wx1.sinaimg.cn/p.jpg"}}},
+            {"type": "video", "data": {"media_info": {"stream_url_hd": "https://f.video.weibocdn.com/v.mp4"}}},
+        ]}}
+        self.assertEqual(weibo_media_urls(payload), [
+            ("https://wx1.sinaimg.cn/p.jpg", "photo"),
+            ("https://f.video.weibocdn.com/v.mp4", "video"),
+        ])
+        self.assertEqual(weibo_media_urls({"ok": -100}), [])
+        self.assertEqual(weibo_media_urls({"ok": 1, "page_info": {"media_info": {
+            "stream_url": "https://evil.example/v.mp4"}}}), [])
+        self.assertEqual(weibo_status_id(parse_link("https://m.weibo.cn/status/P3abcde")), "P3abcde")
+
     def test_facebook_open_graph_photo(self):
         page = '<meta property="og:image" content="https://scontent.xx.fbcdn.net/photo.jpg">'
         self.assertEqual(facebook_media_urls(page, "/photos/abc/"), [("https://scontent.xx.fbcdn.net/photo.jpg", "photo")])
@@ -151,6 +200,49 @@ class RedditDirectTimeoutTests(unittest.IsolatedAsyncioTestCase):
             count, error = await download_direct(link, Path("unused"), 1024)
         self.assertEqual((count, error), (1, ""))
         self.assertEqual(requests, [])
+
+
+class WeiboDirectTests(unittest.IsolatedAsyncioTestCase):
+    async def test_visitor_flow_then_ajax_status(self):
+        requests = []
+
+        class Client:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return None
+
+            async def post(self, url, **kwargs):
+                requests.append(("POST", url, kwargs))
+                payload = {"data": {"tid": "tid1", "subp": "sp1", "sub": "sub1"}}
+                body = "visitor_gray_callback(" + json.dumps(payload) + ");"
+                return httpx.Response(200, content=body.encode(),
+                                      request=httpx.Request("POST", url))
+
+            async def get(self, url, **kwargs):
+                requests.append(("GET", url, kwargs))
+                if "/visitor/visitor" in url:
+                    return httpx.Response(200, text="ok", request=httpx.Request("GET", url))
+                body = {"ok": 1, "page_info": {"media_info": {
+                    "stream_url": "http://f.video.weibocdn.com/v.mp4"}}}
+                return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+
+        link = parse_link("https://weibo.com/7827771738/N4xlMvjhI")
+        stream = AsyncMock(return_value=1)
+        with patch("media_bot.direct_providers.shared_client", return_value=Client()), \
+             patch("media_bot.direct_providers._stream_items", stream):
+            count, error = await download_direct(link, Path("unused"), 1024)
+        self.assertEqual((count, error), (1, ""))
+        posted = requests[0]
+        self.assertEqual(posted[2]["data"]["ver"], "20250916")
+        visitor = requests[1]
+        self.assertEqual(visitor[2]["params"]["s"], "sub1")
+        self.assertEqual(visitor[2]["params"]["url"], link.url)
+        shown = requests[2]
+        self.assertEqual(shown[2]["params"]["id"], "N4xlMvjhI")
+        urls = stream.await_args.args[1]
+        self.assertEqual(urls, [("https://f.video.weibocdn.com/v.mp4", "video")])
 
 
 class StreamResponse:
