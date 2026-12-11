@@ -40,16 +40,32 @@ class _Meta(HTMLParser):
             self.values[name] = attributes["content"]
 
 
-def parse_track_page(html: str) -> SpotifyTrack | None:
+def parse_track_page(html: str, *, is_episode: bool = False) -> SpotifyTrack | None:
     parser = _Meta()
     parser.feed(html[:1_000_000])
     title = parser.values.get("og:title", "").strip()
-    artists = parser.values.get("music:musician_description", "").strip()
+    # Some pages carry the player suffix in og:title; keep only the work name.
+    title = re.sub(r"\s*\|\s*Listen to.*$", "", title).strip()
+
+    # Tracks expose the artist; episodes only name the show in og:description
+    # ("<show> • Episode"). Fall back to that so matching has a channel hint.
+    artists = (
+        parser.values.get("music:musician_description")
+        or parser.values.get("music:artist")
+        or parser.values.get("music:performer")
+        or ""
+    ).strip()
+    if not artists:
+        description = parser.values.get("og:description", "")
+        if "episode" in description.casefold():
+            artists = re.split(r"\s*[•·|]\s*", description)[0].strip()
+
     raw_duration = parser.values.get("music:duration", "")
     duration = int(raw_duration) if raw_duration.isdecimal() else None
-    if not title or not artists or len(title) > 200 or len(artists) > 300:
+
+    if not title or len(title) > 200 or len(artists) > 300:
         return None
-    return SpotifyTrack(title, artists, duration)
+    return SpotifyTrack(title, artists, duration, is_episode)
 
 
 async def fetch_track(link: PostLink) -> SpotifyTrack:
@@ -59,14 +75,11 @@ async def fetch_track(link: PostLink) -> SpotifyTrack:
         async with shared_client(timeout=httpx.Timeout(10, connect=4), trust_env=False) as client:
             response = await client.get(link.url)
             response.raise_for_status()
-        track = parse_track_page(response.text)
+        track = parse_track_page(response.text, is_episode="/episode/" in link.url.lower())
     except (httpx.HTTPError, ValueError) as exc:
         raise DownloadError("Spotify parça/bilgi alınamadı.") from exc
     if track is None:
         raise DownloadError("Spotify parça ve sanatçı bilgisi bulunamadı.")
-    # Determine if this is an episode based on the URL path
-    is_episode = "/episode/" in link.url.lower()
-    track.is_episode = is_episode
     return track
 
 
@@ -86,15 +99,30 @@ def choose_match(entries: list[dict], track: SpotifyTrack) -> str | None:
         duration = entry.get("duration")
         if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
             continue
-        if not isinstance(video_title, str) or not title_words <= _words(video_title):
+        if not isinstance(video_title, str):
             continue
-        if not isinstance(duration, (int, float)) or duration < 45 or duration > 900:
+        video_words = _words(video_title)
+        title_overlap = title_words & video_words
+        # Separators differ between services ("Wegh x EGE!" vs "WEGH & EGE!"),
+        # so require most title words, not an exact subset. Short titles
+        # still effectively require every word (75% of 1-3 words is all).
+        if not title_words or len(title_overlap) < len(title_words) * 0.75:
             continue
-        if track.duration and abs(duration - track.duration) > max(15, track.duration * 0.1):
+        if not any(len(word) > 1 for word in title_overlap):
+            continue
+        if not isinstance(duration, (int, float)) or duration < 45:
+            continue
+        # Episodes routinely run far past a song; only songs get the 15 min cap.
+        if duration > (14400 if track.is_episode else 900):
+            continue
+        tolerance = max(30, track.duration * 0.2) if track.is_episode else max(15, track.duration * 0.1)
+        if track.duration and abs(duration - track.duration) > tolerance:
             continue
         matched_artists = sum(bool(_words(name) & _words(video_title + " " + str(entry.get("channel") or "")))
                               for name in artist_names)
-        if not matched_artists:
+        # Songs require an artist match; episodes may only carry a show-name
+        # hint that the upload need not repeat, so title + duration decide.
+        if artist_names and not matched_artists and not track.is_episode:
             continue
         score = matched_artists * 10 + (5 if track.duration else 0)
         score -= abs(duration - track.duration) / 10 if track.duration else 0
@@ -102,16 +130,13 @@ def choose_match(entries: list[dict], track: SpotifyTrack) -> str | None:
             score += 3
         if "official" in video_title.casefold() or "topic" in str(entry.get("channel") or "").casefold():
             score += 2
+        if track.is_episode and "episode" in video_title.casefold():
+            score += 2
         candidates.append((score, video_id))
     return max(candidates)[1] if candidates else None
 
 
-async def find_audio_source(track: SpotifyTrack) -> PostLink:
-    query = f"{track.artists} {track.title} official audio"[:300]
-    # If this is an episode, add "episode" to the search query to help surface
-    # the right video (many episode uploads include "episode" in the title).
-    if track.is_episode:
-        query = f"{track.title} {track.artists} episode official audio"[:300]
+async def _search_entries(query: str) -> list:
     command = [sys.executable, "-m", "yt_dlp", "--no-config", "--flat-playlist",
                "--dump-single-json", "--playlist-end", "8", f"ytsearch8:{query}"]
     proc = await asyncio.create_subprocess_exec(
@@ -132,7 +157,27 @@ async def find_audio_source(track: SpotifyTrack) -> PostLink:
         entries = json.loads(stdout).get("entries") or []
     except (ValueError, TypeError, AttributeError):
         entries = []
-    video_id = choose_match(entries, track)
-    if not video_id:
-        raise DownloadError("Parçayla eşleşen tam uzunlukta ses kaydı bulunamadı.")
-    return PostLink("youtube", f"https://www.youtube.com/watch?v={video_id}", video_id)
+    return entries if isinstance(entries, list) else []
+
+
+async def find_audio_source(track: SpotifyTrack) -> PostLink:
+    # A heavily decorated query ("... episode official audio") can return zero
+    # results even when the exact title is on YouTube, so fall back to simpler
+    # queries until one yields a confident match. Cookie-free throughout.
+    if track.is_episode:
+        candidates = [
+            f"{track.title} {track.artists} episode official audio"[:300],
+            f"{track.title} {track.artists}"[:300],
+            track.title[:300],
+        ]
+    else:
+        candidates = [
+            f"{track.artists} {track.title} official audio"[:300],
+            f"{track.artists} {track.title}"[:300],
+            track.title[:300],
+        ]
+    for query in dict.fromkeys(q.strip() for q in candidates if q.strip()):
+        video_id = choose_match(await _search_entries(query), track)
+        if video_id:
+            return PostLink("youtube", f"https://www.youtube.com/watch?v={video_id}", video_id)
+    raise DownloadError("Parçayla eşleşen tam uzunlukta ses kaydı bulunamadı.")

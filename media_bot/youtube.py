@@ -196,7 +196,9 @@ async def _gendownload(link: PostLink, folder: Path, choice: str, upload_limit: 
                         download_ceiling: int) -> tuple[int, str]:
     for attempt in range(2):
         try:
-            async with shared_client(timeout=httpx.Timeout(15, connect=5), follow_redirects=False, trust_env=False) as client:
+            # The stream endpoint generates the file on demand; headers can
+            # take >15s on a cold cache, so the read timeout must allow that.
+            async with shared_client(timeout=httpx.Timeout(30, connect=5), follow_redirects=False, trust_env=False) as client:
                 response = await client.post("https://gendownload.com/api/extract", json={"url": link.url})
                 response.raise_for_status()
                 options = gendownload_options(response.json(), choice, upload_limit)
@@ -212,13 +214,13 @@ async def _gendownload(link: PostLink, folder: Path, choice: str, upload_limit: 
                         downloaded.rename(folder / ("youtube.mp3" if choice == "mp3" else "youtube.mp4"))
                         return 1, ""
                 return 0, "uygun kalite bulunamadı"
-        except (httpx.ConnectError, httpx.ReadError) as exc:
+        except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException) as exc:
             if attempt == 0:
                 await asyncio.sleep(1)
                 continue
-            return 0, str(exc)[:180]
+            return 0, (str(exc) or type(exc).__name__)[:180]
         except (httpx.HTTPError, ValueError, TypeError, OSError) as exc:
-            return 0, str(exc)[:180]
+            return 0, (str(exc) or type(exc).__name__)[:180]
     return 0, "medya bulunamadı"
 
 
@@ -372,7 +374,7 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
             target.mkdir(parents=True, exist_ok=True)
             if name == "gendownload":
                 count, error = await asyncio.wait_for(
-                    _gendownload(link, target, choice, upload_limit, download_ceiling), timeout=60,
+                    _gendownload(link, target, choice, upload_limit, download_ceiling), timeout=90,
                 )
             elif name == "cobalt":
                 # Let cobalt download up to ceiling; compress to upload limit if needed.
