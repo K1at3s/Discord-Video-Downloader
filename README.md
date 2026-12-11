@@ -89,7 +89,7 @@ Görev, `scripts\run-bot-loop.ps1` betiğini çalıştırır. Betik bir mutex il
 | `MAX_UPLOAD_MB` | `0` | `0` ise sunucunun gerçek yükleme limiti (`guild.filesize_limit`) kullanılır; `0`'dan büyük değer tüm sunucularda üst sınır (MB) olur |
 | `COMMAND_GUILD_ID` | Boş | Slash komutlarını yalnızca bu sunucuya eşitler; boşsa global eşitlenir |
 | `COMMAND_COOLDOWN_SECONDS` | `2` | `!` komutları için kullanıcı başı bekleme süresi; `0` kapatır |
-| `YTDLP_REMOTE_EJS` | `0` | `1` olursa YouTube `yt-dlp` yedeği gerektiğinde GitHub’dan EJS betiği indirebilir; varsayılan kapalıdır |
+| `YTDLP_REMOTE_EJS` | `0` | `1` olursa YouTube `yt-dlp` yedeği gerektiğinde GitHub’dan EJS betiği indirebilir; varsayılan kapalıdır. Normal yol: `yt-dlp[default]` paketi (EJS dahil) + PATH'te Deno |
 | `MAX_LINKS_PER_MESSAGE` | `3` | Tek mesajda işlenen bağlantı sayısı; en fazla 10 |
 | `MAX_CONCURRENT_JOBS` | `2` | Mesaj ve YouTube düğmesi işleri için toplam eşzamanlı sınır; en fazla 10 |
 | `MIN_FREE_DISK_MB` | `512` | İndirme öncesi minimum boş disk alanı (MB); altına düşünce yeni indirmeler reddedilir ve sahibe DM gider. `0` kontrolü kapatır |

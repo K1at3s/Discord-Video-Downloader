@@ -6,6 +6,31 @@ Sağlayıcı sağlığını görmek için bot gerçek indirme denemelerinde `pla
 
 Bluesky ayrı bir resmî API akışıdır ve `provider_order()` yarışına dahil değildir. Herkese açık gönderi, metin ve görseller `public.api.bsky.app` üzerinden alınır; video oynatma listesi FFmpeg ile MP4'e aktarılır. Video boyutu sınırı aşarsa HLS listesindeki daha düşük kalite denenir; aynı anda en fazla iki FFmpeg işi çalışır. Ücretsiz ve anahtarsız erişim için üçüncü taraf embed düzelticisi kullanılmaz. API 429 dönerse `Retry-After` en fazla üç saniye beklenerek bir kez tekrar denenir. Gönderi, hesap veya resmî moderasyon servisi yetişkin içerik etiketi döndürürse NSFW kanal ve günlük +18 kota uygulanır. Anonim API'nin döndürmediği veya hiç etiketlenmemiş içerik bu denetimle saptanamaz.
 
+## Aralık 2026 güncellemesi (11 Aralık 2026)
+
+Bu turda tüm platformların sağlayıcıları yeniden tarandı; canlı yoklamalar aşağıda "Bugün" olarak işaretli. Ana sonuçlar:
+
+- **yt-dlp artık EJS ile geliyor:** `requirements.txt` içinde `yt-dlp[default]` kullanılıyor; bu, `yt-dlp-ejs==0.9.0` çözümleyici paketini yt-dlp sürümüyle eşleşmiş getiriyor. YouTube imza çözümü için PATH'te Deno (≥2.3, önerilen çalışma zamanı) gerekiyor; `scripts/doctor.ps1` bunu uyarı olarak denetliyor. Canlı doğrulama: daha önce "Signature solving failed" veren örnek videoda cookie'siz 45 format, uyarısız alındı. Bu, yt-dlp kullanan tüm platformlara (YouTube, Instagram, TikTok, Facebook, X, Threads eklentisi, Douyin, Weibo, Streamable, Reddit) yarar. **Bugün canlı.**
+- **Cobalt:** Upstream `main` servis listesi (21): bilibili, bsky, dailymotion, facebook, instagram, loom, ok, pinterest, newgrounds, reddit, rutube, snapchat, soundcloud, streamable, tiktok, tumblr, twitch, twitter, vimeo, vk, youtube. Threads, Douyin, Weibo ve Spotify listede yok. Resmî `cobalt.tools` örneği aktif geliştirmede değil; cobalt.directory'daki (11 Aralık 2026) topluluk örneklerinin çoğu 11.8 çatalları ve API'si JWT/Turnstile kapılı — bir örneğe API isteği bugün `error.api.auth.jwt.missing` aldı. Bu yüzden **self-hosted politika sürüyor**; yerel `vendor/cobalt` 11.7.1'de ve yamaları (Bun uyumluluğu) korunarak güncelleme ayrı bir operasyon işidir.
+- **Bluesky:** Resmî AppView API ana yol olarak kalıyor (başlık, alt metin ve yetişkin etiketi denetimi). Bugün canlı doğrulandı: `gallery-dl --simulate` ve `yt-dlp --flat-playlist` ikisi de gerçek bir video gönderisinde çalıştı. Aynı CDN HLS'ine çıktıkları ve etiket denetimini sağlayamadıkları için yedek olarak bağlanmadılar; yalnızca aday olarak kayıtlı.
+- **X:** Zincir X Syndication → VxTwitter → FxEmbed/FixupX → ReactTweet. Bugün VxTwitter 200 döndü; FxEmbed bu ağdan Cloudflare 403 aldı ve zincirde atlandı. **Bugün canlı (VxTwitter).**
+- **Douyin:** En ince platform olmaya devam ediyor (yt-dlp + Open Graph doğrudan URL). TikWM'nin Douyin ucu bugün 404. Yeni adaylar değerlendirildi, hiçbiri bu turda kurulmadı: Evil0ctal/Douyin_TikTok_Download_API (Docker + PostgreSQL, kimlik havuzu/çerez yönetimi — Douyin için ciddi aday ama ağır kurulum), Johnserf-Seed/f2 (PyPI, Apache-2.0; Douyin/TikTok/Weibo/Twitter — çerez yapılandırması istiyor, cookie'siz koşuluna uymuyor), milancodess/universalDownloader (Lisans dosyası yok — reddedildi).
+
+| Platform | Güncel yollar (özet) | Bugünkü durum / not |
+| --- | --- | --- |
+| YouTube | Cobalt (yerel), GenDownload, yt-dlp (EJS+Deno) | EJS ile cookie'siz çıkarım canlı doğrulandı |
+| Spotify | Sayfa meta verisi → YouTube eşleşmesi → YouTube yolları (cookie'siz) | Bölüm desteği eklendi; bkz. Aralık notları üstteki özet |
+| Instagram | embed, Cobalt, InDown, indown.io, vette, GenDownload, gallery-dl, yt-dlp, instaloader, you-get | InDown örnek karuselde bugün `ok`; GenDownload IG çıkarımı 20 sn'yi aştı (bot 30 sn + retry kullanıyor) |
+| TikTok | TikWM doğrudan, Cobalt, GenDownload, yt-dlp, gallery-dl, btch | TikWM bugün yapılandırılmış yanıt veriyor (200) |
+| Facebook | Doğrudan sayfa çıkarımı, Cobalt, GenDownload, gallery-dl, yt-dlp, vette | Rotalar değişmedi; Cobalt upstream'de facebook servisi sürüyor |
+| X | Syndication/VxTwitter/FxEmbed/FixupX kart+medya, Cobalt, GenDownload, gallery-dl, yt-dlp, you-get | VxTwitter bugün 200; FxEmbed bugün 403 (atlanıyor) |
+| Threads | threadsdl, threads-page, yt-dlp (threads eklentisi), vette | threadsdl formu bugün 200 + token; gallery-dl/Cobalt Threads desteklemiyor |
+| Reddit | RapidSave, vette, gallery-dl, yt-dlp, doğrudan JSON (son çare) | RapidSave bugün 200; anonim JSON güvenilir değil (bkz. API geçiş takvimi) |
+| Douyin | yt-dlp, doğrudan Open Graph | İnce platform; Docker/çerezli adaylar yukarıda değerlendirildi |
+| Weibo | gallery-dl, yt-dlp | İki aracın da destek listesinde; alternatif aday f2 çerez istiyor |
+| Streamable | Resmî API doğrudan, Cobalt, yt-dlp | Resmî API bugün 200, imzalı mp4/mp4-mobile URL'leri verdi |
+| Bluesky | Resmî AppView API (ayrı akış) | API bugün 200; yt-dlp/gallery-dl yedeği canlı doğrulandı, bağlanmadı |
+
 ## YouTube seçimi
 
 [Discord Components V2](https://discord.com/developers/docs/components/overview) düğmeleri Python tarafında [discord.py `LayoutView`](https://discordpy.readthedocs.io/en/stable/interactions/api.html#discord.ui.LayoutView) ile kuruldu. MP3, 360p, 720p ve 1080p seçenekleri bağlantıyı paylaşana gösterilir.

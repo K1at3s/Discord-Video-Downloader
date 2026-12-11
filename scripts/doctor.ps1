@@ -60,7 +60,7 @@ if (-not $python -or -not (Test-Path -LiteralPath $python)) {
         Fail "Python 3.11+ gerekli (bulunan: $version)."
     }
     if (Test-Path (Join-Path $root '.venv\Scripts\python.exe')) {
-        $imports = (& $python -c "import discord, PIL, httpx, yt_dlp; print('ok')" 2>$null)
+        $imports = (& $python -c "import discord, PIL, httpx, yt_dlp, yt_dlp_ejs; print('ok')" 2>$null)
         if ($imports -eq 'ok') {
             Ok "Temel Python paketleri yüklü"
         } else {
@@ -77,6 +77,14 @@ foreach ($tool in @('ffmpeg', 'ffprobe')) {
     } else {
         Fail "$tool PATH üzerinde yok; ses/video işleme çalışmaz."
     }
+}
+
+# --- JS runtime (yt-dlp EJS / YouTube imza çözümü) ---
+$deno = Get-Command deno -ErrorAction SilentlyContinue
+if ($deno) {
+    Ok "deno PATH üzerinde ($($deno.Source)) - yt-dlp EJS çözümleyici kullanılabilir"
+} else {
+    Warn "deno PATH üzerinde yok; yt-dlp YouTube imza çözümü çalışmayabilir (Cobalt/GenDownload yedeği yine devrededir)."
 }
 
 # --- .env ---
