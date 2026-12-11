@@ -613,9 +613,11 @@ class LinkHandlersMixin:
                         await status_message.edit(content=i18n.t("downloading", locale))
                     except (discord.HTTPException, AttributeError, TypeError):
                         pass
+                # Free providers first (cobalt/gendownload); never depend on
+                # COOKIE_FILE here — Spotify cookies expire too quickly.
                 file, provider = await B.download_youtube(
                     source, Path(tmp), "mp3", B.upload_limit(message, self.upload_bytes),
-                    self.cookie_file, self.cobalt_url, self.cobalt_key,
+                    None, self.cobalt_url, self.cobalt_key,
                 )
                 safe_title = re.sub(r"[^\w .-]", "", track.title, flags=re.UNICODE).strip()[:90] or "parca"
                 output = Path(tmp) / f"{safe_title}.mp3"

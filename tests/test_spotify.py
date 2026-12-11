@@ -19,6 +19,34 @@ class SpotifyTests(unittest.TestCase):
                 '<meta name="music:duration" content="196"/>')
         self.assertEqual(parse_track_page(page), SpotifyTrack("FLEX", "Khontkar, Tuby, Motive", 196))
 
+    def test_parse_episode_page_without_artist(self):
+        page = ('<meta property="og:title" content="Wegh x EGE! - aq | Listen to the Podcast on Spotify"/>'
+                '<meta property="og:description" content="ardacannxy • Episode"/>'
+                '<meta name="music:duration" content="1140"/>')
+        self.assertEqual(
+            parse_track_page(page, is_episode=True),
+            SpotifyTrack("Wegh x EGE! - aq", "ardacannxy", 1140, True),
+        )
+
+    def test_choose_match_episode_allows_long_no_artist(self):
+        track = SpotifyTrack("Wegh x EGE! - aq", "", 1140, True)
+        entries = [
+            {"id": "aaaaaaaaaaa", "title": "Wegh x EGE! - aq", "duration": 60, "channel": "random"},
+            {"id": "bbbbbbbbbbb", "title": "Wegh x EGE! - aq episode", "duration": 1130, "channel": "random"},
+        ]
+        self.assertEqual(choose_match(entries, track), "bbbbbbbbbbb")
+        # A show-name hint that the upload does not repeat must not block episodes.
+        hinted = SpotifyTrack("Wegh x EGE! - aq", "ardacannxy", 1140, True)
+        self.assertEqual(choose_match(entries, hinted), "bbbbbbbbbbb")
+        # Songs keep the 15-minute cap and the artist requirement.
+        song = SpotifyTrack("Wegh x EGE! - aq", "someone", 1140)
+        self.assertIsNone(choose_match(entries, song))
+        # "x" in the Spotify title vs "&" on YouTube must still match.
+        aq = SpotifyTrack("Wegh x EGE! - aq", "", 178, True)
+        aq_entries = [{"id": "ccccccccccc", "title": "WEGH & EGE! - aq (Official Music Video)",
+                       "duration": 179, "channel": "Wegh"}]
+        self.assertEqual(choose_match(aq_entries, aq), "ccccccccccc")
+
     def test_duration_and_artist_reject_wrong_song(self):
         track = SpotifyTrack("FLEX", "Khontkar, Tuby, Motive", 196)
         entries = [
@@ -35,6 +63,7 @@ class SpotifyFlowTests(unittest.IsolatedAsyncioTestCase):
         link = PostLink("spotify", "https://open.spotify.com/track/6Cd4tpGCTQnxkKVWsy6AUA")
         source = PostLink("youtube", "https://www.youtube.com/watch?v=Go8Uobt-EVg", "Go8Uobt-EVg")
         sent = []
+        captured = []
 
         async def fetch(_link):
             return SpotifyTrack("FLEX", "Khontkar, Tuby, Motive", 196)
@@ -43,6 +72,7 @@ class SpotifyFlowTests(unittest.IsolatedAsyncioTestCase):
             return source
 
         async def download(_source, folder, _choice, *_args):
+            captured.append(_args)
             file = folder / "source.mp3"
             file.write_bytes(b"audio")
             return file, "test"
@@ -50,10 +80,14 @@ class SpotifyFlowTests(unittest.IsolatedAsyncioTestCase):
         async def reply(_message, content="", files=None, *, view=None):
             sent.append((content, [path.name for path in files or []], view))
 
-        bot = SimpleNamespace(_reply=reply, upload_bytes=20_000_000, cookie_file=None,
-                              cobalt_url=None, cobalt_key=None)
+        bot = SimpleNamespace(_reply=reply, upload_bytes=20_000_000, cookie_file=object(),
+                              cobalt_url="https://cobalt.example", cobalt_key=None)
         with patch("media_bot.bot.fetch_track", new=fetch), patch("media_bot.bot.find_audio_source", new=find), patch("media_bot.bot.download_youtube", new=download):
             await MediaBot._handle_spotify(bot, object(), link)
+        # Spotify -> YouTube must stay cookie-free: free providers (cobalt/
+        # gendownload) serve it, COOKIE_FILE expires too fast to rely on.
+        self.assertIsNone(captured[0][1])
+        self.assertEqual(captured[0][2], "https://cobalt.example")
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0][0], "")
         self.assertEqual(sent[0][1], ["FLEX.mp3"])
@@ -145,6 +179,30 @@ class SpotifyExtraTests(unittest.IsolatedAsyncioTestCase):
         with patch("media_bot.spotify.asyncio.create_subprocess_exec", AsyncMock(return_value=await make_proc(raise_cancel=True))):
             with self.assertRaises(asyncio.CancelledError):
                 await find_audio_source(track)
+
+    async def test_find_audio_source_falls_back_to_simpler_query(self):
+        track = SpotifyTrack("Wegh x EGE! - aq", "ardacannxy", 178, True)
+
+        def make(payload):
+            proc = AsyncMock()
+            proc.communicate = AsyncMock(return_value=(payload, b""))
+            proc.kill = Mock()
+            return proc
+
+        good = json.dumps({"entries": [{"id": "HtvPMJcJcpU",
+                                        "title": "WEGH & EGE! - aq (Official Music Video)",
+                                        "duration": 179, "channel": "Wegh"}]}).encode()
+
+        async def fake_exec(*command, **_kwargs):
+            # The decorated first query finds nothing (as live YouTube does);
+            # a simpler fallback query must still resolve the episode.
+            if "official audio" in command[-1]:
+                return make(b'{"entries": []}')
+            return make(good)
+
+        with patch("media_bot.spotify.asyncio.create_subprocess_exec", new=fake_exec):
+            link = await find_audio_source(track)
+        self.assertEqual(link.post_id, "HtvPMJcJcpU")
 
 
 if __name__ == "__main__":
