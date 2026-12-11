@@ -65,6 +65,8 @@ MEDIA_HOSTS = {
     "fastdl": ("snapcdn.app", "rapidcdn.app", "cdninstagram.com", "fbcdn.net"),
     "threadster": ("acxcdn.com", "cdninstagram.com", "fbcdn.net"),
     "tvd": ("twimg.com",),
+    "savetwt": ("savetwt.com",),
+    "snapsave": ("rapidcdn.app", "snapcdn.app"),
     "threads": ("fbcdn.net", "cdninstagram.com", "threads.com"),
     "weibo": ("sinaimg.cn", "weibocdn.com", "weibo.com"),
     "spotify": ("scdn.co",),

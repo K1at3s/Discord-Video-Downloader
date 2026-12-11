@@ -190,13 +190,13 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     if platform not in {"instagram", "facebook", "reddit", "x", "tiktok", "threads", "douyin", "weibo", "streamable"}:
         raise ValueError("Desteklenmeyen platform")
     if platform == "instagram":
-        providers = ("embed", "indown", "fastdl", "indownio", "vette", "gendownload", "gallery-dl", "yt-dlp", "instaloader")
+        providers = ("embed", "indown", "fastdl", "snapsave", "indownio", "vette", "gendownload", "gallery-dl", "yt-dlp", "instaloader")
     elif platform == "tiktok":
         providers = ("direct", "ssstik", "snaptik", "gendownload", "yt-dlp", "gallery-dl")
     elif platform == "facebook":
-        providers = ("direct", "gendownload", "gallery-dl", "yt-dlp", "vette")
+        providers = ("direct", "gendownload", "snapsave", "gallery-dl", "yt-dlp", "vette")
     elif platform == "x":
-        providers = ("direct", "tvd", "gendownload", "gallery-dl", "yt-dlp")
+        providers = ("direct", "tvd", "savetwt", "gendownload", "gallery-dl", "yt-dlp")
     elif platform == "threads":
         providers = ("threadsdl", "threadster", "threads-page", "yt-dlp", "vette")
     elif platform == "douyin":
@@ -234,7 +234,7 @@ def provider_skip(link: PostLink, name: str) -> bool:
             return True
     if link.platform == "instagram" and re.search(r"/(?:stories|highlights)/", path):
         # Story/highlight links are not post pages, so post-only routes cannot win.
-        if name in {"embed", "instaloader", "fastdl"}:
+        if name in {"embed", "instaloader", "fastdl", "snapsave"}:
             return True
     if name == "threads-page" and link.platform == "threads" and re.search(r"/(?:share|t|s)/", link.url):
         # A short URL has no post page to parse until it is resolved.
@@ -280,7 +280,7 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
         except TimeoutError:
             return -1, "zaman aşımı"
     if name in {"indown", "tiktokio", "rapidsave", "btch", "vette", "embed", "threads-page", "threadsdl",
-                "ssstik", "snaptik", "fastdl", "threadster", "tvd"}:
+                "ssstik", "snaptik", "fastdl", "threadster", "tvd", "savetwt", "snapsave"}:
         try:
             count, error = await asyncio.wait_for(download_web(name, link, target, max_bytes, cookie_file), timeout=30)
             return (0 if count else 1), error

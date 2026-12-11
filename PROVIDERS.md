@@ -70,6 +70,22 @@ Bu turda elenen adaylar (canlı yoklama sonuçları):
 - **Spotimate (Spotify):** Bölüm bağlantısı `error_url` alıyor; Spotify akışı YouTube eşleşmesi üzerinden cookie'siz sürüyor. `ytmsearch:` önekinin kurulu yt-dlp sürümünde arama çıkarıcısı olmadığı (boş sonuç) ve Music arama URL'sinin düz sonuçlarının süre içermediği görüldü; bu yedek ertelendi.
 - **Reddit alternatif JSON hostları:** `curl_cffi` Chrome taklidiyle de 403; IP duvarı sürüyor, sıralama değişmedi.
 
+## Aralık 2026 dördüncü tur (12 Aralık 2026)
+
+İkinci turda "medya bağlantısı yok" diye elenen SaveTWT'nin doğru token akışıyla çalıştığı ve üçüncü turda zaman aşımı diye elenen SnapSave'in Dean Edwards paket çözücüyle açılabildiği canlıda yeniden görüldü; ikisi de tam dosya indirilerek doğrulandıktan sonra bağlandı.
+
+| Yeni rota | Platform | Nasıl çalışır | Canlı doğrulama |
+| --- | --- | --- | --- |
+| `savetwt` | X | Ana sayfadaki `_token` ile `/download` çağrılır, `redirect` adresindeki sonuç sayfasından ilk `result__download__button` (Best kalite, `dl.savetwt.com`) indirilir. Fotoğraf tweetleri sunucuda 422 `fetch_failed` dönüyor; rota yalnızca video içindir. Sıra: TVD'den hemen sonra. | Gerçek video tweet indirildi (293 KB MP4) |
+| `snapsave` | Facebook | `snapsave.app/action.php?lang=id` yanıtı Dean Edwards paketleyiciyle şifreli gelir; bot JavaScript çalıştırmadan tabloyu açar ve 720p satırındaki sesli `rapidcdn.app` bağlantısını indirir (1080p satırı video-only `render.php` akışı istediği için atlanır). Sıra: GenDownload'dan hemen sonra; yalnızca video bağlantılarında. | Gerçek video indirildi (12,5 MB MP4) |
+| `snapsave` | Instagram | Aynı çözücü, Instagram'ın yalın `action.php` ucuna uygulanır; sonuçtaki her medya öğesi için `rapidcdn.app` bağlantısı alınır ve tür, JWT içindeki asıl CDN adresinin uzantısından anlaşılır. Reel bağlantılarında yalnızca video öğeleri tutulur, hikâye/öne çıkan bağlantıları atlanır. Sıra: FastDL'den hemen sonra. | Gerçek karusel gönderisinin 6 fotoğrafı eksiksiz indirildi |
+
+Bu turda elenen adaylar (canlı yoklama sonuçları):
+
+- **Savetik / TikDownloader (TikTok):** Ana sayfaları düz `httpx` ile Cloudflare 403 veriyor; tarayıcı taklidi gerektirdikleri için bu turda bağlanmadılar. TikTok tarafında TikWM, SSSTik, SnapTik, GenDownload, yt-dlp, gallery-dl ve btch sürüyor.
+- **Douyin `iteminfo` API:** `iesdouyin.com/web/api/v2/aweme/iteminfo/` 200 dönmesine karşın `status_msg: encrypt_data_miss` ile şifreli yanıt istiyor; SSR `direct` yolu sürüyor.
+- **Spotisaver / Spotmate (Spotify):** İkisi de çok adımlı imzalı akışlar kullanıyor; Spotmate bölüm bağlantılarında daha önce `error_url` vermişti. Spotify akışı YouTube eşleşmesi üzerinden cookie'siz sürüyor, bu turda yeni Spotify rotası eklenmedi.
+
 ## YouTube seçimi
 
 [Discord Components V2](https://discord.com/developers/docs/components/overview) düğmeleri Python tarafında [discord.py `LayoutView`](https://discordpy.readthedocs.io/en/stable/interactions/api.html#discord.ui.LayoutView) ile kuruldu. MP3, 360p, 720p ve 1080p seçenekleri bağlantıyı paylaşana gösterilir.

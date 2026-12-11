@@ -37,6 +37,8 @@ SNAPTIK_SALT = "sn4pt1k_v3r1fy2026"
 FASTDL_BASE = "https://fastdl.to"
 THREADSTER_BASE = "https://threadster.app"
 TVD_BASE = "https://twittervideodownloader.com"
+SAVETWT_BASE = "https://savetwt.com"
+SNAPSAVE_BASE = "https://snapsave.app"
 
 
 class _MediaHTML(HTMLParser):
@@ -362,6 +364,85 @@ def _tvd_urls(markup: str) -> list[tuple[str, str]]:
     if videos:
         found.append((max(videos, key=lambda entry: entry[0])[1], "video"))
     return found[:MAX_MEDIA_ITEMS]
+
+
+def _savetwt_urls(markup: str) -> list[tuple[str, str]]:
+    """SaveTWT result page lists one ``dl.savetwt.com`` button per quality
+    (``Best`` first); photo tweets are rejected upstream with 422, so this
+    route is video-only and keeps just the first (best) link."""
+    parser = _MediaHTML()
+    parser.feed(markup)
+    for item in parser.anchors:
+        url = str(item["href"])
+        if "result__download__button" in item["classes"] and allowed_media_url(url, "savetwt"):
+            return [(url, "video")]
+    return []
+
+
+def _snapsave_decode(markup: str) -> str:
+    """Undo SnapSave's Dean Edwards packer without evaluating any JavaScript."""
+    match = re.search(
+        r'eval\(function\(h,u,n,t,e,r\)\{.*?\}\("(.*?)",(\d+),"(.*?)",(\d+),(\d+),(\d+)\)\)',
+        markup, re.DOTALL)
+    if not match:
+        return markup
+    payload, alphabet = match.group(1), match.group(3)
+    offset, base = int(match.group(4)), int(match.group(5))
+    if base <= 0 or base >= len(alphabet):
+        return markup
+    delimiter = alphabet[base]
+    decoded: list[str] = []
+    for part in payload.split(delimiter):
+        if not part:
+            continue
+        value = 0
+        for position, char in enumerate(part):
+            index = alphabet.find(char)  # JS indexOf: -1 when missing
+            value += index * base ** (len(part) - 1 - position)
+        decoded.append(chr(value - offset))
+    text = "".join(decoded)
+    try:
+        text = text.encode("latin-1").decode("utf-8")
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        pass
+    return text.replace('\\"', '"').replace("\\/", "/")
+
+
+def _snapsave_original(url: str) -> str:
+    """SnapSave proxy links are JWTs whose payload carries the original CDN
+    URL; read it (when present) to classify photo vs. video items."""
+    token = parse_qs(urlsplit(url).query).get("token", [""])[0]
+    segments = token.split(".")
+    if len(segments) < 2:
+        return ""
+    padded = segments[1] + "=" * (-len(segments[1]) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(padded))
+    except (ValueError, TypeError):
+        return ""
+    return str(payload.get("url") or "") if isinstance(payload, dict) else ""
+
+
+def _snapsave_urls(markup: str, platform: str = "facebook") -> list[tuple[str, str]]:
+    """Decoded SnapSave table: the 720p row links straight to the rapidcdn
+    proxy (with audio); the 1080p row is a JS ``render.php`` button for a
+    video-only stream, so only plain anchors are used. Instagram posts
+    instead list one proxy link per media item (carousels included)."""
+    found: list[tuple[str, str]] = []
+    for raw in re.findall(r'href="([^"]+)"', markup):
+        url = html.unescape(raw)
+        if not allowed_media_url(url, "snapsave"):
+            continue
+        if platform != "instagram":
+            return [(url, "video")]
+        original = _snapsave_original(url)
+        kind = "video" if re.search(r"\.(?:mp4|mov|webm)(?:\?|$)",
+                                     urlsplit(original).path, re.IGNORECASE) else "photo"
+        if (url, kind) not in found:
+            found.append((url, kind))
+        if len(found) == MAX_MEDIA_ITEMS:
+            break
+    return found
 
 
 def _js_int(value: object) -> int:
@@ -691,6 +772,53 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 response.raise_for_status()
                 urls = _tvd_urls(response.text)
                 source = "tvd"
+            elif name == "savetwt" and link.platform == "x":
+                home = await client.get(SAVETWT_BASE + "/",
+                                        headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"})
+                home.raise_for_status()
+                token = (re.search(r'name="_token" value="([^"]+)"', home.text)
+                         or re.search(r'name="csrf-token" content="([^"]+)"', home.text))
+                if not token:
+                    return 0, "no form token"
+                response = await client.post(SAVETWT_BASE + "/download",
+                    data={"_token": token.group(1), "return_locale": "en",
+                          "url": link.url.split("?")[0]},
+                    headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json",
+                             "X-Requested-With": "XMLHttpRequest", "Referer": SAVETWT_BASE + "/",
+                             "Origin": SAVETWT_BASE})
+                response.raise_for_status()
+                payload = response.json()
+                redirect = str(payload.get("redirect") or "") if isinstance(payload, dict) else ""
+                if not redirect:
+                    message = str(payload.get("message") or payload.get("error") or "") if isinstance(payload, dict) else ""
+                    return 0, message[:200] or "no usable media"
+                result = await client.get(urljoin(SAVETWT_BASE + "/", redirect),
+                                          headers={"Referer": SAVETWT_BASE + "/"})
+                result.raise_for_status()
+                urls = _savetwt_urls(result.text)
+                source = "savetwt"
+            elif name == "snapsave" and link.platform in {"facebook", "instagram"}:
+                if link.platform == "facebook" and not any(
+                        segment in urlsplit(link.url).path
+                        for segment in ("/videos/", "/watch/", "/reel/")):
+                    return 0, "video links only"
+                # The Facebook form lives at /id with a lang parameter; the
+                # Instagram legacy form posts to the bare action endpoint.
+                referer = SNAPSAVE_BASE + ("/id" if link.platform == "facebook" else "/")
+                action = SNAPSAVE_BASE + ("/action.php?lang=id" if link.platform == "facebook"
+                                          else "/action.php")
+                headers = {"Origin": SNAPSAVE_BASE, "Referer": referer}
+                home = await client.get(SNAPSAVE_BASE + "/id", headers=headers)
+                home.raise_for_status()
+                response = await client.post(action,
+                    data={"url": link.url.split("?")[0]},
+                    headers={**headers, "Content-Type": "application/x-www-form-urlencoded"})
+                response.raise_for_status()
+                urls = _snapsave_urls(_snapsave_decode(response.text), link.platform)
+                if link.platform == "instagram" and "/reel/" in urlsplit(link.url).path \
+                        and any(kind == "video" for _, kind in urls):
+                    urls = [(url, kind) for url, kind in urls if kind == "video"]
+                source = "snapsave"
             else:
                 return 0, "unsupported platform"
             if not urls:

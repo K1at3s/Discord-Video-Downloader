@@ -630,3 +630,148 @@ class Round3ProviderTests(unittest.IsolatedAsyncioTestCase):
                    return_value={"t": "b", "a": 170, "b": 85, "s": 2, "_e": "e", "_h": "h"}):
             count, err = await download_web("snaptik", link, tmp, 1000)
         self.assertEqual((count, err), (0, "bad url"))
+
+
+def _pack_snapsave(plain: str, *, base: int = 36, offset: int = 10) -> str:
+    """Build a Dean Edwards packed payload the way SnapSave ships it."""
+    alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    delimiter = alphabet[base]
+    tokens = []
+    for char in plain:
+        value = ord(char) + offset
+        digits = ""
+        while value:
+            digits = alphabet[value % base] + digits
+            value //= base
+        tokens.append(digits or alphabet[0])
+    payload = delimiter.join(f"{delimiter}{token}" for token in tokens)
+    return f'eval(function(h,u,n,t,e,r){{}}("{payload}",62,"{alphabet}",{offset},{base},0))'
+
+
+class Round4ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _tmp(self):
+        import shutil
+        import tempfile
+
+        d = Path(tempfile.mkdtemp(prefix="wp4-"))
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        return d
+
+    def test_savetwt_parser(self):
+        from media_bot.web_providers import _savetwt_urls
+
+        markup = (
+            '<a class="btn result__download__button" href="https://dl.savetwt.com/d/v1.best">Best</a>'
+            '<a class="btn result__download__button" href="https://dl.savetwt.com/d/v1.720">720p</a>'
+            '<a class="btn result__download__button" href="https://evil.example/x.mp4">Evil</a>'
+            '<a href="https://dl.savetwt.com/d/v1.other">Not a button</a>'
+        )
+        self.assertEqual(_savetwt_urls(markup), [("https://dl.savetwt.com/d/v1.best", "video")])
+        self.assertEqual(_savetwt_urls("<html/>"), [])
+
+    def test_snapsave_instagram_parser_and_flow(self):
+        from media_bot.web_providers import _snapsave_urls
+
+        photo = f"https://d.rapidcdn.app/v2?token={_jwt('https://scontent.cdninstagram.com/a.jpg')}"
+        video = f"https://d.rapidcdn.app/v2?token={_jwt('https://scontent.cdninstagram.com/v.mp4')}"
+        markup = f'<a href="{photo}">1</a><a href="{photo}">dup</a><a href="{video}">2</a>'
+        self.assertEqual(_snapsave_urls(markup, "instagram"),
+                         [(photo, "photo"), (video, "video")])
+
+    async def test_snapsave_instagram_carousel_flow(self):
+        tmp = self._tmp()
+        link = PostLink("instagram", "https://www.instagram.com/p/AbC123/", "AbC123")
+        first = f"https://d.rapidcdn.app/v2?token={_jwt('https://scontent.cdninstagram.com/a.jpg')}"
+        second = f"https://d.rapidcdn.app/v2?token={_jwt('https://scontent.cdninstagram.com/b.jpg')}"
+        packed = _pack_snapsave(f'<a href="{first}">1</a><a href="{second}">2</a>')
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text="<html/>"),
+                            post=lambda *a, **k: FakeResponse(text=packed))
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+            count, err = await download_web("snapsave", link, tmp, 1000)
+        self.assertEqual((count, err), (2, ""))
+        self.assertEqual(streamed, [first, second])
+        self.assertEqual(client.requests[1][1], "https://snapsave.app/action.php")
+
+    def test_snapsave_decode_and_parser(self):
+        from media_bot.web_providers import _snapsave_decode, _snapsave_urls
+
+        plain = (
+            '<a href="https://d.rapidcdn.app/v2?token=tok123">Download 720p</a>'
+            '<button onclick="get_progressApi(\'/render.php?token=x\')">1080p</button>'
+        )
+        packed = _pack_snapsave(plain)
+        decoded = _snapsave_decode(packed)
+        self.assertIn("https://d.rapidcdn.app/v2?token=tok123", decoded)
+        self.assertEqual(_snapsave_urls(decoded),
+                         [("https://d.rapidcdn.app/v2?token=tok123", "video")])
+        # Unpacked markup passes through unchanged, and home/evil links are skipped.
+        markup = '<a href="/">Home</a><a href="https://evil.example/v.mp4">E</a>' + plain
+        self.assertEqual(_snapsave_decode(markup), markup)
+        self.assertEqual(_snapsave_urls(markup),
+                         [("https://d.rapidcdn.app/v2?token=tok123", "video")])
+
+    async def test_savetwt_flow(self):
+        tmp = self._tmp()
+        link = PostLink("x", "https://x.com/u/status/123", "123")
+        home = '<input type="hidden" name="_token" value="tok42">'
+        result = '<a class="btn result__download__button" href="https://dl.savetwt.com/d/v1.best">Best</a>'
+
+        def get(url, **_kwargs):
+            return FakeResponse(text=home if url.endswith("savetwt.com/") else result)
+
+        client = FakeClient(get=get, post=lambda *a, **k: FakeResponse(json_data={"redirect": "/download?job=1"}))
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+            count, err = await download_web("savetwt", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(streamed, ["https://dl.savetwt.com/d/v1.best"])
+        sent = client.requests[1][2]["data"]
+        self.assertEqual(sent["_token"], "tok42")
+        self.assertEqual(sent["url"], "https://x.com/u/status/123")
+        self.assertEqual(client.requests[2][1], "https://savetwt.com/download?job=1")
+
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text="<html/>"))
+        with patch("media_bot.web_providers.shared_client", return_value=client):
+            count, err = await download_web("savetwt", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "no form token"))
+
+    async def test_snapsave_flow(self):
+        tmp = self._tmp()
+        link = PostLink("facebook", "https://www.facebook.com/cnn/videos/10155529876156509/", "x")
+        packed = _pack_snapsave('<a href="https://d.rapidcdn.app/v2?token=tok123">Download</a>')
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text="<html/>"),
+                            post=lambda *a, **k: FakeResponse(text=packed))
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+            count, err = await download_web("snapsave", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(streamed, ["https://d.rapidcdn.app/v2?token=tok123"])
+        self.assertEqual(client.requests[1][2]["data"]["url"], link.url)
+        self.assertIn("action.php?lang=id", client.requests[1][1])
+
+        photo = PostLink("facebook", "https://www.facebook.com/photo/?fbid=1", "1")
+        with patch("media_bot.web_providers.shared_client", return_value=FakeClient()):
+            count, err = await download_web("snapsave", photo, tmp, 1000)
+        self.assertEqual((count, err), (0, "video links only"))
