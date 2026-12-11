@@ -190,15 +190,15 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     if platform not in {"instagram", "facebook", "reddit", "x", "tiktok", "threads", "douyin", "weibo", "streamable"}:
         raise ValueError("Desteklenmeyen platform")
     if platform == "instagram":
-        providers = ("embed", "indown", "indownio", "vette", "gendownload", "gallery-dl", "yt-dlp", "instaloader")
+        providers = ("embed", "indown", "fastdl", "indownio", "vette", "gendownload", "gallery-dl", "yt-dlp", "instaloader")
     elif platform == "tiktok":
-        providers = ("direct", "gendownload", "yt-dlp", "gallery-dl")
+        providers = ("direct", "ssstik", "gendownload", "yt-dlp", "gallery-dl")
     elif platform == "facebook":
         providers = ("direct", "gendownload", "gallery-dl", "yt-dlp", "vette")
     elif platform == "x":
-        providers = ("direct", "gendownload", "gallery-dl", "yt-dlp")
+        providers = ("direct", "tvd", "gendownload", "gallery-dl", "yt-dlp")
     elif platform == "threads":
-        providers = ("threadsdl", "threads-page", "yt-dlp", "vette")
+        providers = ("threadsdl", "threadster", "threads-page", "yt-dlp", "vette")
     elif platform == "douyin":
         providers = ("yt-dlp", "direct")
     elif platform == "weibo":
@@ -232,12 +232,9 @@ def provider_skip(link: PostLink, name: str) -> bool:
         if link.platform == "reddit" and "/gallery/" in path:
             # Reddit gallery pages are image albums, not yt-dlp entries.
             return True
-    if name == "direct" and link.platform == "douyin" and "/note/" in path:
-        # The direct Douyin page extractor only handles /video/ posts.
-        return True
     if link.platform == "instagram" and re.search(r"/(?:stories|highlights)/", path):
         # Story/highlight links are not post pages, so post-only routes cannot win.
-        if name in {"embed", "instaloader"}:
+        if name in {"embed", "instaloader", "fastdl"}:
             return True
     if name == "threads-page" and link.platform == "threads" and re.search(r"/(?:share|t|s)/", link.url):
         # A short URL has no post page to parse until it is resolved.
@@ -282,7 +279,8 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
             return (0 if count else 1), error
         except TimeoutError:
             return -1, "zaman aşımı"
-    if name in {"indown", "tiktokio", "rapidsave", "btch", "vette", "embed", "threads-page", "threadsdl"}:
+    if name in {"indown", "tiktokio", "rapidsave", "btch", "vette", "embed", "threads-page", "threadsdl",
+                "ssstik", "fastdl", "threadster", "tvd"}:
         try:
             count, error = await asyncio.wait_for(download_web(name, link, target, max_bytes, cookie_file), timeout=30)
             return (0 if count else 1), error

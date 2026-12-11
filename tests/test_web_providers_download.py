@@ -409,3 +409,127 @@ class WebProviderFinalGapTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.web_providers._rapidsave_url", return_value="https://evil.example/d.mp4"):
             count, err = await download_web("rapidsave", rlink, tmp, 1000)
         self.assertEqual((count, err), (0, "untrusted media host"))
+
+
+def _jwt(url: str) -> str:
+    import base64
+
+    def encode(part: str) -> str:
+        return base64.urlsafe_b64encode(part.encode()).decode().rstrip("=")
+
+    return encode('{"alg":"HS256","typ":"JWT"}') + "." + encode(__import__("json").dumps({"url": url})) + ".sig"
+
+
+class Round2ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _tmp(self):
+        import shutil
+        import tempfile
+
+        d = Path(tempfile.mkdtemp(prefix="wp2-"))
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        return d
+
+    def test_parsers(self):
+        from media_bot.web_providers import _ssstik_urls, _threadster_urls, _tvd_urls
+
+        markup = (
+            '<a class="ssr-btn without_watermark" href="https://tikcdn.io/ssstik/1?st=a">Download</a>'
+            '<a class="ssr-btn without_watermark_hd" href="https://tikcdn.io/ssstik/1?st=b">HD</a>'
+            '<a href="https://tikcdn.io/ssstik/m/aHR0cHM6Ly9leGFtcGxl">MP4</a>'
+            '<a class="ssr-btn without_watermark" href="https://evil.example/v.mp4">Evil</a>'
+        )
+        self.assertEqual(_ssstik_urls(markup), [("https://tikcdn.io/ssstik/1?st=a", "video")])
+
+        image_token = _jwt("https://scontent.cdninstagram.com/a.jpg")
+        video_token = _jwt("https://scontent.cdninstagram.com/v.mp4")
+        markup = (
+            f'<a href="https://downloads.acxcdn.com/threadster/image?token={image_token}">i</a>'
+            f'<a href="https://downloads.acxcdn.com/threadster/video?token={video_token}">v</a>'
+            '<a href="https://downloads.acxcdn.com/threadster/image?token=bad.payload.here">bad</a>'
+        )
+        # An undecodable token keeps the proxied URL as a fallback.
+        self.assertEqual(_threadster_urls(markup), [
+            ("https://scontent.cdninstagram.com/a.jpg", "photo"),
+            ("https://scontent.cdninstagram.com/v.mp4", "video"),
+            ("https://downloads.acxcdn.com/threadster/image?token=bad.payload.here", "photo"),
+        ])
+
+        markup = (
+            '<a href="https://video.twimg.com/tweet_video/lo.mp4">Download (360p)</a>'
+            '<a href="https://video.twimg.com/tweet_video/hi.mp4">Download (720p)</a>'
+            '<a href="https://pbs.twimg.com/media/AAA.jpg">photo</a>'
+        )
+        self.assertEqual(_tvd_urls(markup), [
+            ("https://pbs.twimg.com/media/AAA.jpg", "photo"),
+            ("https://video.twimg.com/tweet_video/hi.mp4", "video"),
+        ])
+
+    async def test_ssstik_flow(self):
+        tmp = self._tmp()
+        link = PostLink("tiktok", "https://www.tiktok.com/@u/video/1", "1")
+        result = '<a class="ssr-btn without_watermark" href="https://tikcdn.io/ssstik/1?st=a">Download</a>'
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text="s_tt = 'tok123'"),
+                            post=lambda *a, **k: FakeResponse(text=result))
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=lambda c, u, s, o, m: o.write_bytes(b"x") or True)):
+            count, err = await download_web("ssstik", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(client.requests[1][2]["data"]["tt"], "tok123")
+
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text="<html/>"))
+        with patch("media_bot.web_providers.shared_client", return_value=client):
+            count, err = await download_web("ssstik", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "no form token"))
+
+    async def test_fastdl_flow(self):
+        tmp = self._tmp()
+        link = PostLink("instagram", "https://www.instagram.com/p/abc/", "abc")
+        home = "k_exp = 'exp1'; k_token = 'tok1';"
+        payload = {"status": "ok", "data": '<div class="download-items"><a href="https://dl.snapcdn.app/saveinsta?token=x">Photo</a></div>'}
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text=home),
+                            post=lambda *a, **k: FakeResponse(json_data=payload))
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=lambda c, u, s, o, m: o.write_bytes(b"x") or True)):
+            count, err = await download_web("fastdl", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text="<html/>"))
+        with patch("media_bot.web_providers.shared_client", return_value=client):
+            count, err = await download_web("fastdl", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "no form token"))
+
+    async def test_threadster_flow_unwraps_jwt(self):
+        tmp = self._tmp()
+        link = PostLink("threads", "https://www.threads.com/@u/post/ABC123", "ABC123")
+        token = _jwt("https://scontent.cdninstagram.com/a.jpg")
+        result = f'<a href="https://downloads.acxcdn.com/threadster/image?token={token}">i</a>'
+        client = FakeClient(get=lambda *a, **k: FakeResponse(headers={"set-cookie": "session=abc; Path=/"}),
+                            post=lambda *a, **k: FakeResponse(text=result))
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+            count, err = await download_web("threadster", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(streamed, ["https://scontent.cdninstagram.com/a.jpg"])
+        self.assertEqual(client.requests[1][2]["data"]["url"], "https://www.threads.net/@u/post/ABC123")
+
+    async def test_tvd_flow(self):
+        tmp = self._tmp()
+        link = PostLink("x", "https://x.com/u/status/123", "123")
+        home = '<input name="csrfmiddlewaretoken" value="csrf1"><input name="gql" value="gql1">'
+        result = '<a href="https://video.twimg.com/tweet_video/v.mp4">Download (720p)</a>'
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text=home),
+                            post=lambda *a, **k: FakeResponse(text=result))
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=lambda c, u, s, o, m: o.write_bytes(b"x") or True)):
+            count, err = await download_web("tvd", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        sent = client.requests[1][2]["data"]
+        self.assertEqual(sent["tweet"], "https://twitter.com/u/status/123")
+        self.assertEqual(sent["csrfmiddlewaretoken"], "csrf1")

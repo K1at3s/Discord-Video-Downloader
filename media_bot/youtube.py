@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -224,6 +224,114 @@ async def _gendownload(link: PostLink, folder: Path, choice: str, upload_limit: 
     return 0, "medya bulunamadı"
 
 
+CONVERT1S_BASE = "https://hub.convert1s.com"
+CONVERT1S_ORIGIN = "https://media.ytmp3.gg"
+CONVERT1S_FALLBACK_HOST = "mmmnmmnmmmnmrnm.shop"
+CONVERT1S_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+
+def _convert1s_host_ok(host: str, declared: str) -> bool:
+    """The download host is issued per conversion (the start response names
+    it in ``domain``); only that exact host is trusted, never a bare suffix
+    taken from a third-party payload."""
+    host = host.lower().rstrip(".")
+    declared = declared.lower().rstrip(".")
+    if declared:
+        return host == declared
+    return host == CONVERT1S_FALLBACK_HOST or host.endswith("." + CONVERT1S_FALLBACK_HOST)
+
+
+async def _stream_convert1s(client: httpx.AsyncClient, url: str, declared_host: str,
+                            output: Path, max_bytes: int) -> bool:
+    first_host = (urlsplit(url).hostname or "").lower()
+    if not _convert1s_host_ok(first_host, declared_host):
+        return False
+    for _ in range(4):
+        parts = urlsplit(url)
+        if (parts.scheme != "https" or parts.username or parts.password
+                or parts.port not in {None, 443} or (parts.hostname or "").lower() != first_host):
+            return False
+        async with client.stream("GET", url) as response:
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if not location:
+                    return False
+                url = urljoin(url, location)
+                continue
+            response.raise_for_status()
+            content_type = response.headers.get("content-type", "").lower()
+            if content_type.startswith(("text/", "application/json")):
+                return False
+            content_length = response.headers.get("content-length", "")
+            if content_length.isdecimal() and int(content_length) > max_bytes:
+                return False
+            size = 0
+            with output.open("wb") as file:
+                async for chunk in response.aiter_bytes(64 * 1024):
+                    size += len(chunk)
+                    if size > max_bytes:
+                        file.close()
+                        output.unlink(missing_ok=True)
+                        return False
+                    file.write(chunk)
+            if size:
+                return True
+            output.unlink(missing_ok=True)
+            return False
+    return False
+
+
+async def _convert1s(link: PostLink, folder: Path, choice: str, upload_limit: int,
+                     download_ceiling: int) -> tuple[int, str]:
+    """Convert1s (media.ytmp3.gg hub): POST a conversion job, poll its
+    per-job status URL until complete, then stream the finished file."""
+    headers = {"Origin": CONVERT1S_ORIGIN, "Referer": CONVERT1S_ORIGIN + "/",
+               "Content-Type": "application/json", "User-Agent": CONVERT1S_UA}
+    if choice == "mp3":
+        output = {"type": "audio", "format": "mp3", "quality": "320kbps"}
+    else:
+        output = {"type": "video", "format": "mp4", "quality": f"{choice}p"}
+    payload = {"url": link.url, "os": "macos", "output": output, "audio": {"bitrate": "128k"}}
+    try:
+        async with shared_client(timeout=httpx.Timeout(30, connect=5), follow_redirects=False, trust_env=False) as client:
+            response = await client.post(CONVERT1S_BASE + "/api/download", json=payload, headers=headers)
+            response.raise_for_status()
+            start = response.json()
+            status_url = start.get("statusUrl")
+            declared = str(start.get("domain") or "")
+            if not isinstance(status_url, str) or not _convert1s_host_ok(urlsplit(status_url).hostname or "", declared):
+                return 0, "uygun kalite bulunamadı"
+            download_url = ""
+            for _ in range(25):
+                await asyncio.sleep(2)
+                poll = await client.get(status_url, headers=headers)
+                poll.raise_for_status()
+                state = poll.json()
+                status = state.get("status")
+                if status == "completed":
+                    candidate = state.get("downloadUrl")
+                    if not isinstance(candidate, str) or not _convert1s_host_ok(urlsplit(candidate).hostname or "", declared):
+                        return 0, "uygun kalite bulunamadı"
+                    download_url = candidate
+                    break
+                if status in {"error", "failed"}:
+                    return 0, str(state.get("error") or "medya bulunamadı")[:180]
+            if not download_url:
+                return 0, "zaman aşımı"
+            ext = Path(urlsplit(download_url).path).suffix.lower().lstrip(".") or ("mp3" if choice == "mp3" else "mp4")
+            source = folder / f"source.{ext}"
+            if not await _stream_convert1s(client, download_url, declared, source, download_ceiling):
+                return 0, "medya alınamadı"
+            if choice == "mp3" and ext != "mp3":
+                if await _to_mp3(source, folder / "youtube.mp3", upload_limit):
+                    return 1, ""
+                return 0, "ses alınamadı"
+            source.rename(folder / ("youtube.mp3" if choice == "mp3" else "youtube.mp4"))
+            return 1, ""
+    except (httpx.HTTPError, ValueError, TypeError, OSError) as exc:
+        return 0, (str(exc) or type(exc).__name__)[:180]
+
+
 async def _yt_dlp(link: PostLink, folder: Path, choice: str, upload_limit: int,
                    download_ceiling: int, cookie_file: Path | None) -> tuple[int, str]:
     base = [sys.executable, "-m", "yt_dlp", "--no-config", "--no-playlist",
@@ -359,7 +467,7 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
                 LOG.info("YouTube %s served from media cache via %s", choice, cached.provider)
                 return usable[0], cached.provider
     providers = ["cobalt", "gendownload"] if cobalt_url else ["gendownload"]
-    providers.append("yt-dlp")
+    providers += ["convert1s", "yt-dlp"]
     failures = []
 
     async def attempt(name: str) -> tuple[Path, str] | None:
@@ -375,6 +483,10 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
             if name == "gendownload":
                 count, error = await asyncio.wait_for(
                     _gendownload(link, target, choice, upload_limit, download_ceiling), timeout=90,
+                )
+            elif name == "convert1s":
+                count, error = await asyncio.wait_for(
+                    _convert1s(link, target, choice, upload_limit, download_ceiling), timeout=90,
                 )
             elif name == "cobalt":
                 # Let cobalt download up to ceiling; compress to upload limit if needed.
