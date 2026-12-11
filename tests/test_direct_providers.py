@@ -15,6 +15,7 @@ from media_bot.direct_providers import (
     allowed_media_url,
     cached_reddit_media,
     canonical_facebook_post,
+    douyin_router_media,
     download_direct,
     download_vxtwitter,
     facebook_media_urls,
@@ -66,6 +67,33 @@ class DirectProviderTests(unittest.TestCase):
     def test_tikwm_slideshow(self):
         self.assertEqual(tikwm_media_urls({"images": ["/a.jpg", "/b.jpg"]}), [
             ("https://www.tikwm.com/a.jpg", "photo"), ("https://www.tikwm.com/b.jpg", "photo")])
+
+    def test_douyin_router_media_video_is_watermark_free(self):
+        import json
+
+        item = {"video": {"play_addr": {"url_list": [
+            "https://aweme.snssdk.com/aweme/v1/playwm/?video_id=abc&ratio=720p&line=0"]}}}
+        data = {"loaderData": {"video_(id)/page": {"videoInfoRes": {"item_list": [item]}}}}
+        markup = "<script>window._ROUTER_DATA = " + json.dumps(data) + "</script>"
+        self.assertEqual(douyin_router_media(markup), [
+            ("https://aweme.snssdk.com/aweme/v1/play/?video_id=abc&ratio=720p&line=0", "video")])
+
+    def test_douyin_router_media_note_images_and_bad_markup(self):
+        import json
+
+        item = {"images": [
+            {"url_list": ["https://p3.douyinpic.com/a.jpg"]},
+            {"url_list": ["https://p9.douyinpic.com/b.jpg"]},
+            {"url_list": ["https://evil.example/c.jpg"]},
+        ]}
+        data = {"videoInfoRes": {"item_list": [item]}}
+        markup = "<script>window._ROUTER_DATA = " + json.dumps(data) + "</script>"
+        self.assertEqual(douyin_router_media(markup), [
+            ("https://p3.douyinpic.com/a.jpg", "photo"),
+            ("https://p9.douyinpic.com/b.jpg", "photo"),
+        ])
+        self.assertEqual(douyin_router_media("<html>no router data</html>"), [])
+        self.assertEqual(douyin_router_media("<script>window._ROUTER_DATA = {bad json}</script>"), [])
 
     def test_facebook_open_graph_photo(self):
         page = '<meta property="og:image" content="https://scontent.xx.fbcdn.net/photo.jpg">'

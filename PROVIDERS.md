@@ -31,6 +31,29 @@ Bu turda tüm platformların sağlayıcıları yeniden tarandı; canlı yoklamal
 | Streamable | Resmî API doğrudan, Cobalt, yt-dlp | Resmî API bugün 200, imzalı mp4/mp4-mobile URL'leri verdi |
 | Bluesky | Resmî AppView API (ayrı akış) | API bugün 200; yt-dlp/gallery-dl yedeği canlı doğrulandı, bağlanmadı |
 
+## Aralık 2026 ikinci tur (11 Aralık 2026)
+
+Bu turda Scrapr (coflyn/scrapr, MIT) gibi topluluk çıkarıcı koleksiyonlarındaki adaylar tek tek canlı yoklandı; yalnızca anahtarsız, çerezsiz ve eksiksiz medya döndürenler canlı doğrulandıktan sonra bağlandı. Eklenen rotalar botun `provider_order()` listesinde yarışır; devre kesici ve sağlayıcı belleği bunları da aynı şekilde öğrenir.
+
+| Yeni rota | Platform | Nasıl çalışır | Canlı doğrulama |
+| --- | --- | --- | --- |
+| `ssstik` | TikTok | ssstik.io ana sayfasından oturum jetonu (`s_tt`) alınıp `/abc?url=dl` sonucundaki filigransız `tikcdn.io` düğmesi indirilir. HD düğmesi ikinci bir POST istediği için yalnızca birincil bağlantı kullanılır; mobil vekil (`/ssstik/m/`) atlanır. Sıra: TikWM'den hemen sonra. | Gerçek video indirildi (3,9 MB MP4) |
+| `fastdl` | Instagram | fastdl.to ana sayfasındaki `k_exp`/`k_token` ile InDown ailesiyle aynı `ajaxSearch` ucu; sonuç HTML'si `download-items` bloklarından ayrıştırılır, medya `dl.snapcdn.app` vekili üzerinden ve Instagram CDN'ine izinli yönlendirmelerle indirilir. Hikâye/bağlantı üstü için atlanır (post-only). Sıra: InDown'dan hemen sonra. | Gerçek karusel gönderisinin 6 fotoğrafı eksiksiz indirildi |
+| `threadster` | Threads | threadster.app/download sonucu, `downloads.acxcdn.com` vekil bağlantılarındaki JWT içinde orijinal CDN adresini taşır; bot adresi çözüp doğrudan Instagram CDN'inden indirir (çözülemezse vekil bağlantıyı kullanır). Sıra: threadsdl'den hemen sonra. | NASA gönderisi indirildi (632 KB JPEG) |
+| `tvd` | X | twittervideodownloader.com ana sayfasındaki CSRF + `gql` alanlarıyla `/download` çağrılır; ana sayfa 301 verdiği için istek bazında yönlendirme izlenir. Sonuçtan en yüksek kaliteli `video.twimg.com` MP4'ü ve varsa fotoğraflar alınır. Sıra: doğrudan X yolundan hemen sonra. | Gerçek video tweet indirildi (293 KB MP4) |
+| Douyin SSR (`direct`) | Douyin | `ttwid` çerezi (anonim, 10 dakika önbellekli) ile `iesdouyin.com/share/video/<id>/` sayfasındaki `window._ROUTER_DATA` içindeki `videoInfoRes.item_list` okunur. Video gönderilerinde `playwm` adresi filigransız `play` karşılığıyla değiştirilir; `/note/` görsel gönderilerinde `images` listesi fotoğraf olarak döner — böylece `/note/` artık atlanmıyor. Open Graph yedeği korundu. | Gerçek video indirildi (4,0 MB MP4); `play` karş\u0131l\u0131\u011f\u0131 filigrans\u0131z 200 + video/mp4 verdi |
+| `convert1s` | YouTube / Spotify MP3 | hub.convert1s.com üzerinden dönüştürme işi açılır, işin kendi `statusUrl` adresi (yalnızca başlangıç yanıtındaki `domain` ana makinesi kabul edilir) tamamlanana kadar yoklanır ve bitmiş dosya indirilir. GenDownload'dan sonra, yt-dlp'den önce yarışır; MP3 dönüşümü gerektiğinde FFmpeg kullanılır. | Gerçek şarkı MP3 (2,8 MB) ve 720p MP4 dönüşümü tamamlandı |
+
+Reddedilen adaylar (canlı yoklama sonuçları):
+
+- **TikTokIO:** Uç nokta artık 301 ile ana sayfaya yönleniyor; istemci kodda uyku halinde duruyor, canlı rotaya alınmadı.
+- **SaveTWT / TweeLoad (X):** SaveTWT video örneğinde 422 `fetch_failed` ve sonuç sayfasında medya bağlantısı yok; TweeLoad sonuç sayfası medya bağlantısı üretmiyor. TVD aynı işi yaptığı için bağlandı.
+- **TikDownloader.io (TikTok):** Cloudflare 403 (`Just a moment...`).
+- **SpotiDown (Spotify):** Bölüm bağlantısı `error_podcast` ile desteklenmiyor ve istek reCAPTCHA jetonu istiyor. Spotify akışı YouTube eşleşmesi üzerinden cookie'siz sürüyor.
+- **Weibo ajax API:** `weibo.com/ajax/statuses/show` anonim `ok: -100` dönüyor (ziyaretçi çerez akışı gerekli); mevcut gallery-dl/yt-dlp yolları sürüyor.
+- **Reddit alternatif JSON ana makineleri:** www/old/api/sh.reddit.com dördü de bu ağdan 403; mevcut sıralama değişmedi.
+- **SnapSave Facebook:** Sonuç, Dean Edwards paketleyici ile şifrelenmiş JavaScript döndürüyor ve zaman aşımına girdi; güvenilir bir ayrıştırıcı olmadığı için bağlanmadı.
+
 ## YouTube seçimi
 
 [Discord Components V2](https://discord.com/developers/docs/components/overview) düğmeleri Python tarafında [discord.py `LayoutView`](https://discordpy.readthedocs.io/en/stable/interactions/api.html#discord.ui.LayoutView) ile kuruldu. MP3, 360p, 720p ve 1080p seçenekleri bağlantıyı paylaşana gösterilir.

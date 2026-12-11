@@ -1,11 +1,22 @@
 # Görevler
 
+## Sağlayıcı araştırması ikinci tur — 11 Aralık 2026
+
+- [x] **SSSTik (TikTok)** — filigransız tikcdn bağlantısı; TikWM sonrası ikinci rota. Canlı doğrulandı.
+- [x] **FastDL (Instagram)** — snapcdn vekiliyle karusel/reel; InDown sonrası. Canlı doğrulandı (6 fotoğraf).
+- [x] **Threadster (Threads)** — JWT içindeki orijinal CDN adresi çözülüp doğrudan indirilir; threadsdl sonrası. Canlı doğrulandı.
+- [x] **TVD (X)** — CSRF'li form akışı, en iyi kalite MP4; doğrudan X yolu sonrası. Canlı doğrulandı.
+- [x] **Douyin SSR doğrudan yolu** — ttwid çerezli paylaşım sayfası `_ROUTER_DATA` ayrıştırması; `/note/` görsel gönderileri ve filigransız `play` adresi destekleniyor. Canlı doğrulandı.
+- [x] **Convert1s (YouTube/Spotify)** — iş + durum yoklama akışı; yalnızca başlangıç yanıtındaki `domain` ana makinesi kabul edilir. GenDownload sonrası, yt-dlp öncesi. Canlı doğrulandı (MP3 + 720p).
+- [x] **Ölü adaylar elendi** — TikTokIO (301), SaveTWT (422), TweeLoad (bağlantı yok), TikDownloader (Cloudflare), SpotiDown (podcast + reCAPTCHA), Weibo ajax (ok:-100), Reddit alternatif hostları (403), SnapSave FB (paketli JS). Ayrıntılar `PROVIDERS.md` ikinci tur bölümünde.
+- [ ] **Spotify `ytmsearch:` yedek motoru** — `find_audio_source` çoklu sorgu akışına YouTube Music araması eklenebilir; bu turda kapsam büyütülmemesi için ertelendi.
+
 ## Sağlayıcı araştırması güncellemesi — 11 Aralık 2026
 
 - [x] **Tüm platformlar tarandı** — güncel rota envanteri, destek listeleri (gallery-dl/yt-dlp/Cobalt upstream) ve canlı uç yoklamaları `PROVIDERS.md` "Aralık 2026 güncellemesi" bölümünde.
 - [x] **yt-dlp EJS varsayılan oldu** — `yt-dlp[default]` (EJS çözümleyici paketi dahil) + Deno çalışma zamanı; `doctor.ps1` Deno'yu denetliyor. Cookie'siz YouTube çıkarımı canlı doğrulandı.
 - [x] **Cobalt topluluk örnekleri değerlendirildi** — API'lar JWT/Turnstile kapılı; self-hosted politika sürüyor. Yerel örnek 11.7.1 (yamalı), güncelleme ayrı operasyon işi.
-- [~] **Douyin adayları değerlendirildi, kurulmadı** — Evil0ctal Docker API (ağır) ve f2 (çerezli) aday olarak kayıtlı; TikWM Douyin ucu yok (404).
+- [~] **Douyin ağır adayları kurulmadı** — Evil0ctal Docker API (ağır) ve f2 (çerezli) aday olarak kayıtlı; TikWM Douyin ucu yok (404). İkinci turda çerezsiz SSR doğrudan yolu bağlandı (yukarı bakınız).
 - [x] **Bluesky yedekleri doğrulandı** — yt-dlp/gallery-dl canlı çalışıyor; resmî API ana yol kaldığı için bağlanmadı.
 
 ## Hızlandırma — 17 Kasım 2026

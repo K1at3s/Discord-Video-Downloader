@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from media_bot.links import PostLink
-from media_bot.youtube import _yt_dlp, gendownload_options, song_filename
+from media_bot.youtube import _convert1s, _convert1s_host_ok, _yt_dlp, gendownload_options, song_filename
 from media_bot.youtube_view import YoutubeChoiceView
 
 
@@ -107,6 +107,115 @@ class YoutubeDownloadTests(unittest.IsolatedAsyncioTestCase):
                 patch.dict("os.environ", {"YTDLP_REMOTE_EJS": "1"}):
             await _yt_dlp(link, Path(temp), "720", 20 * 1024 * 1024, 80 * 1024 * 1024, None)
         self.assertEqual(commands[0][commands[0].index("--remote-components") + 1], "ejs:github")
+
+
+class _FakeStreamResponse:
+    is_redirect = False
+    headers = {"content-type": "audio/mpeg", "content-length": "4"}
+    status_code = 200
+
+    def raise_for_status(self):
+        return None
+
+    async def aiter_bytes(self, _size):
+        yield b"data"
+
+
+class _Convert1sClient:
+    def __init__(self, poll_payloads):
+        self.poll_payloads = list(poll_payloads)
+        self.posts = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    async def post(self, url, **kwargs):
+        self.posts.append((url, kwargs.get("json") or {}))
+
+        class Resp:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"domain": "vps-job.example.shop",
+                        "statusUrl": "https://vps-job.example.shop/api/status/t?token=x"}
+
+        return Resp()
+
+    async def get(self, url, **kwargs):
+        payload = self.poll_payloads.pop(0) if self.poll_payloads else {"status": "processing"}
+
+        class Resp:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return payload
+
+        return Resp()
+
+    def stream(self, method, url, **kwargs):
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def _stream():
+            yield _FakeStreamResponse()
+
+        return _stream()
+
+
+class Convert1sTests(unittest.TestCase):
+    def test_host_ok_requires_declared_host(self):
+        self.assertTrue(_convert1s_host_ok("vps-job.example.shop", "vps-job.example.shop"))
+        self.assertFalse(_convert1s_host_ok("evil.example.shop", "vps-job.example.shop"))
+        self.assertFalse(_convert1s_host_ok("sub.vps-job.example.shop", "vps-job.example.shop"))
+        self.assertTrue(_convert1s_host_ok("vps-a.mmmnmmnmmmnmrnm.shop", ""))
+        self.assertFalse(_convert1s_host_ok("evil.example", ""))
+
+
+class Convert1sFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mp3_poll_and_stream(self):
+        from unittest.mock import AsyncMock
+
+        link = PostLink("youtube", "https://www.youtube.com/watch?v=jNQXAC9IVRw", "jNQXAC9IVRw")
+        client = _Convert1sClient([
+            {"status": "processing", "progress": 40},
+            {"status": "completed", "downloadUrl": "https://vps-job.example.shop/files/x/output.mp3?token=t"},
+        ])
+        with tempfile.TemporaryDirectory() as temp, \
+                patch("media_bot.youtube.shared_client", return_value=client), \
+                patch("media_bot.youtube.asyncio.sleep", AsyncMock()):
+            count, err = await _convert1s(link, Path(temp), "mp3", 10**9, 10**9)
+            self.assertEqual((count, err), (1, ""))
+            self.assertEqual((Path(temp) / "youtube.mp3").read_bytes(), b"data")
+        self.assertEqual(client.posts[0][1]["output"]["format"], "mp3")
+
+    async def test_untrusted_download_host_is_rejected(self):
+        from unittest.mock import AsyncMock
+
+        link = PostLink("youtube", "https://www.youtube.com/watch?v=jNQXAC9IVRw", "jNQXAC9IVRw")
+        client = _Convert1sClient([
+            {"status": "completed", "downloadUrl": "https://evil.example/files/x/output.mp3"},
+        ])
+        with tempfile.TemporaryDirectory() as temp, \
+                patch("media_bot.youtube.shared_client", return_value=client), \
+                patch("media_bot.youtube.asyncio.sleep", AsyncMock()):
+            count, err = await _convert1s(link, Path(temp), "mp3", 10**9, 10**9)
+        self.assertEqual((count, err), (0, "uygun kalite bulunamadı"))
+
+    async def test_failed_status_surfaces_error(self):
+        from unittest.mock import AsyncMock
+
+        link = PostLink("youtube", "https://www.youtube.com/watch?v=jNQXAC9IVRw", "jNQXAC9IVRw")
+        client = _Convert1sClient([{"status": "error", "error": "unsupported url"}])
+        with tempfile.TemporaryDirectory() as temp, \
+                patch("media_bot.youtube.shared_client", return_value=client), \
+                patch("media_bot.youtube.asyncio.sleep", AsyncMock()):
+            count, err = await _convert1s(link, Path(temp), "720", 10**9, 10**9)
+        self.assertEqual((count, err), (0, "unsupported url"))
 
 
 if __name__ == "__main__":

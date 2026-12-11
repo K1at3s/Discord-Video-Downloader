@@ -430,7 +430,11 @@ class DownloadYoutubeTests(unittest.IsolatedAsyncioTestCase):
             (folder / "youtube.mp4").write_bytes(b"x" * 100)
             return 0, ""
 
+        async def convert1s(*_args, **_kwargs):
+            return 0, "convert failed"
+
         with patch("media_bot.youtube._gendownload", new=gendownload), \
+                patch("media_bot.youtube._convert1s", new=convert1s), \
                 patch("media_bot.youtube._yt_dlp", new=ytdlp):
             _path, provider = await download_youtube(
                 LINK, self.folder, "720", 1024 * 1024, None, None, None)
@@ -452,7 +456,11 @@ class DownloadYoutubeTests(unittest.IsolatedAsyncioTestCase):
             (folder / "youtube.mp4").write_bytes(b"x" * 100)
             return 0, ""
 
+        async def convert1s(*_args, **_kwargs):
+            return 0, "convert failed"
+
         with patch("media_bot.youtube._gendownload", new=gendownload), \
+                patch("media_bot.youtube._convert1s", new=convert1s), \
                 patch("media_bot.youtube._yt_dlp", new=ytdlp):
             _path, provider = await download_youtube(
                 LINK, self.folder, "720", 1024 * 1024, None, None, None)
@@ -467,7 +475,11 @@ class DownloadYoutubeTests(unittest.IsolatedAsyncioTestCase):
         async def ytdlp(*_args, **_kwargs):
             return 1, "no video formats"
 
+        async def convert1s(*_args, **_kwargs):
+            return 0, "convert failed"
+
         with patch("media_bot.youtube._gendownload", new=gendownload), \
+                patch("media_bot.youtube._convert1s", new=convert1s), \
                 patch("media_bot.youtube._yt_dlp", new=ytdlp):
             with self.assertRaises(DownloadError) as raised:
                 await download_youtube(LINK, self.folder, "720", 20 * 1024 * 1024, None, None, None)

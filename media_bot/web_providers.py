@@ -7,6 +7,7 @@ their responses in separate provider directories and reject partial albums.
 from __future__ import annotations
 
 import asyncio
+import base64
 import html
 import json
 import logging
@@ -29,6 +30,10 @@ AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124
 BTCH_BASE = "https://btch-downloader-api-green.vercel.app"
 VETTE_BASE = "https://www.socialdownloader.space"
 THREADS_BASE = "https://threadsphotodownloader.com"
+SSSTIK_BASE = "https://ssstik.io"
+FASTDL_BASE = "https://fastdl.to"
+THREADSTER_BASE = "https://threadster.app"
+TVD_BASE = "https://twittervideodownloader.com"
 
 
 class _MediaHTML(HTMLParser):
@@ -72,13 +77,13 @@ class _MediaHTML(HTMLParser):
                 break
 
 
-def _indown_urls(markup: str) -> list[tuple[str, str]]:
+def _indown_urls(markup: str, platform: str = "indown") -> list[tuple[str, str]]:
     parser = _MediaHTML()
     parser.feed(markup)
     blocks: dict[str, list[tuple[str, str]]] = {}
     for item in parser.anchors:
         url = str(item["href"])
-        if "download-items" not in item["classes"] or not allowed_media_url(url, "indown"):
+        if "download-items" not in item["classes"] or not allowed_media_url(url, platform):
             continue
         label = (str(item["text"]) + " " + str(item["title"])).lower()
         kind = "video" if re.search(r"video|mp4|reel", label) or re.search(r"\.(?:mp4|mov|webm)(?:\?|$)", url, re.IGNORECASE) else "photo"
@@ -264,6 +269,98 @@ def _vette_urls(payload: dict, platform: str) -> list[tuple[str, str]]:
     return [(f"{VETTE_BASE}{video}" if not parsed.netloc else video, "video")]
 
 
+def _ssstik_urls(markup: str) -> list[tuple[str, str]]:
+    """SSSTik result fragment: the ``without_watermark`` button links to a
+    signed tikcdn URL; the HD button needs a second POST and the ``/m/``
+    links are a mobile proxy of the same file, so both are ignored."""
+    parser = _MediaHTML()
+    parser.feed(markup)
+    preferred: list[tuple[str, str]] = []
+    fallback: list[tuple[str, str]] = []
+    for item in parser.anchors:
+        url = str(item["href"])
+        parts = urlsplit(url)
+        if (parts.hostname or "").lower() != "tikcdn.io" or "/ssstik/m/" in parts.path:
+            continue
+        if not allowed_media_url(url, "ssstik"):
+            continue
+        kind = "photo" if re.search(r"\.(?:jpg|jpeg|png|webp)(?:\?|$)", parts.path, re.IGNORECASE) else "video"
+        (preferred if "without_watermark" in item["classes"] else fallback).append((url, kind))
+    chosen = list(dict.fromkeys(preferred or fallback))
+    if not chosen:
+        return []
+    if all(kind == "video" for _, kind in chosen):
+        return chosen[:1]
+    return chosen[:MAX_MEDIA_ITEMS]
+
+
+def _threadster_urls(markup: str) -> list[tuple[str, str]]:
+    """Threadster proxied links carry the original CDN URL inside a JWT
+    payload; unwrap it so the stream goes straight to Instagram's CDN."""
+    parser = _MediaHTML()
+    parser.feed(markup)
+    found: list[tuple[str, str]] = []
+    for item in parser.anchors:
+        url = str(item["href"])
+        parts = urlsplit(url)
+        if (parts.hostname or "").lower() != "downloads.acxcdn.com" or "/threadster/" not in parts.path:
+            continue
+        chosen = url
+        token = parse_qs(parts.query).get("token", [""])[0]
+        if token:
+            segments = token.split(".")
+            if len(segments) >= 2:
+                padded = segments[1] + "=" * (-len(segments[1]) % 4)
+                try:
+                    payload = json.loads(base64.urlsafe_b64decode(padded))
+                except (ValueError, TypeError):
+                    payload = None
+                original = str(payload.get("url") or "") if isinstance(payload, dict) else ""
+                if original and allowed_media_url(original, "threadster"):
+                    chosen = original
+        if not allowed_media_url(chosen, "threadster"):
+            continue
+        if "/image" in parts.path:
+            kind = "photo"
+        elif "/video" in parts.path:
+            kind = "video"
+        else:
+            kind = "video" if re.search(r"\.(?:mp4|mov|webm|m3u8)(?:\?|$)", urlsplit(chosen).path, re.IGNORECASE) else "photo"
+        if (chosen, kind) not in found:
+            found.append((chosen, kind))
+        if len(found) == MAX_MEDIA_ITEMS:
+            break
+    return found
+
+
+def _tvd_urls(markup: str) -> list[tuple[str, str]]:
+    """TwitterVideoDownloader result page: one link per quality for the
+    video plus one per photo; keep only the best video variant."""
+    parser = _MediaHTML()
+    parser.feed(markup)
+    videos: list[tuple[int, str]] = []
+    photos: list[str] = []
+    for item in parser.anchors:
+        url = str(item["href"])
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        if not allowed_media_url(url, "tvd"):
+            continue
+        if host.endswith("video.twimg.com") and parts.path.lower().endswith(".mp4"):
+            label = str(item["text"]) + " " + str(item["title"])
+            match = re.search(r"(\d{3,4})\s*p\b", label, re.IGNORECASE)
+            quality = int(match.group(1)) if match else 0
+            if url not in [entry[1] for entry in videos]:
+                videos.append((quality, url))
+        elif host.endswith("pbs.twimg.com") and "/media/" in parts.path:
+            if url not in photos:
+                photos.append(url)
+    found = [(url, "photo") for url in photos[:MAX_MEDIA_ITEMS]]
+    if videos:
+        found.append((max(videos, key=lambda entry: entry[0])[1], "video"))
+    return found[:MAX_MEDIA_ITEMS]
+
+
 async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                        cookie_file: Path | None = None) -> tuple[int, str]:
     """Extract then stream a complete set; a partial set never wins the race."""
@@ -388,6 +485,67 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 response.raise_for_status()
                 urls = _btch_urls(response.json(), link.platform)
                 source = "btch"
+            elif name == "ssstik" and link.platform == "tiktok":
+                home = await client.get(SSSTIK_BASE + "/")
+                home.raise_for_status()
+                token = re.search(r"s_tt\s*=\s*'([^']+)'", home.text)
+                if not token:
+                    return 0, "no form token"
+                response = await client.post(SSSTIK_BASE + "/abc?url=dl",
+                    data={"id": link.url.split("?")[0], "locale": "id", "tt": token.group(1)},
+                    headers={"Referer": SSSTIK_BASE + "/id", "Origin": SSSTIK_BASE,
+                             "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                             "HX-Request": "true", "HX-Trigger": "submit", "HX-Target": "target"})
+                response.raise_for_status()
+                urls = _ssstik_urls(response.text)
+                source = "ssstik"
+            elif name == "fastdl" and link.platform == "instagram":
+                home = await client.get(FASTDL_BASE + "/en")
+                home.raise_for_status()
+                exp = re.search(r"k_exp\s*=\s*['\"]([^'\"]+)['\"]", home.text)
+                tok = re.search(r"k_token\s*=\s*['\"]([^'\"]+)['\"]", home.text)
+                if not exp or not tok:
+                    return 0, "no form token"
+                response = await client.post(FASTDL_BASE + "/api/ajaxSearch",
+                    data={"q": link.url.split("?")[0], "vt": "reel", "t": "media", "lang": "en", "v": "v2",
+                          "k_exp": exp.group(1), "k_token": tok.group(1)},
+                    headers={"X-Requested-With": "XMLHttpRequest", "Origin": FASTDL_BASE, "Referer": FASTDL_BASE + "/en"})
+                response.raise_for_status()
+                payload = response.json()
+                urls = _indown_urls(payload.get("data") or "", "fastdl") if payload.get("status") == "ok" else []
+                if "/reel/" in urlsplit(link.url).path and any(kind == "video" for _, kind in urls):
+                    urls = [(url, kind) for url, kind in urls if kind == "video"]
+                source = "fastdl"
+            elif name == "threadster" and link.platform == "threads":
+                home = await client.get(THREADSTER_BASE + "/",
+                                        headers={"Origin": THREADSTER_BASE, "Referer": THREADSTER_BASE + "/"})
+                home.raise_for_status()
+                cookie = (home.headers.get("set-cookie", "") or "").split(";")[0]
+                clean = link.url.split("?")[0].replace("threads.com", "threads.net")
+                headers = {"Origin": THREADSTER_BASE, "Referer": THREADSTER_BASE + "/",
+                           "Content-Type": "application/x-www-form-urlencoded"}
+                if cookie:
+                    headers["Cookie"] = cookie
+                response = await client.post(THREADSTER_BASE + "/download", data={"url": clean}, headers=headers)
+                response.raise_for_status()
+                urls = _threadster_urls(response.text)
+                source = "threadster"
+            elif name == "tvd" and link.platform == "x":
+                # The site 301s / to its canonical host; follow per-request
+                # because the shared web client otherwise refuses redirects.
+                home = await client.get(TVD_BASE + "/", follow_redirects=True)
+                home.raise_for_status()
+                csrf = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', home.text)
+                if not csrf:
+                    return 0, "no form token"
+                gql = re.search(r'name="gql" value="([^"]*)"', home.text)
+                response = await client.post(TVD_BASE + "/download",
+                    data={"tweet": link.url.split("?")[0].replace("x.com", "twitter.com"),
+                          "csrfmiddlewaretoken": csrf.group(1), "gql": gql.group(1) if gql else ""},
+                    headers={"Referer": TVD_BASE + "/"}, follow_redirects=True)
+                response.raise_for_status()
+                urls = _tvd_urls(response.text)
+                source = "tvd"
             else:
                 return 0, "unsupported platform"
             if not urls:

@@ -42,7 +42,8 @@ class DownloadHelperTests(unittest.TestCase):
         self.assertFalse(provider_skip(PostLink("tiktok", "https://www.tiktok.com/@u/video/1", "1"), "yt-dlp"))
         self.assertTrue(provider_skip(PostLink("reddit", "https://www.reddit.com/gallery/abc", "abc"), "yt-dlp"))
         self.assertFalse(provider_skip(PostLink("reddit", "https://www.reddit.com/r/a/comments/b/c", "b"), "yt-dlp"))
-        self.assertTrue(provider_skip(PostLink("douyin", "https://www.douyin.com/note/1", None), "direct"))
+        # Douyin /note/ image posts are handled by the direct SSR extractor.
+        self.assertFalse(provider_skip(PostLink("douyin", "https://www.douyin.com/note/1", None), "direct"))
         self.assertFalse(provider_skip(PostLink("douyin", "https://www.douyin.com/video/1", None), "direct"))
         self.assertTrue(provider_skip(PostLink("threads", "https://www.threads.com/t/abc", None), "threads-page"))
         self.assertFalse(provider_skip(PostLink("threads", "https://www.threads.com/@u/post/1", "1"), "threads-page"))
@@ -50,6 +51,7 @@ class DownloadHelperTests(unittest.TestCase):
         story = PostLink("instagram", "https://www.instagram.com/stories/user/123456/", None)
         self.assertTrue(provider_skip(story, "embed"))
         self.assertTrue(provider_skip(story, "instaloader"))
+        self.assertTrue(provider_skip(story, "fastdl"))
         self.assertFalse(provider_skip(story, "indown"))
         highlight = PostLink("instagram", "https://www.instagram.com/stories/highlights/123/", None)
         self.assertTrue(provider_skip(highlight, "embed"))

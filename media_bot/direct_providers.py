@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import re
 import time
@@ -57,7 +58,11 @@ MEDIA_HOSTS = {
     "facebook": ("fbcdn.net", "fbsbx.com", "facebook.com"),
     "instagram": ("cdninstagram.com", "fbcdn.net", "instagram.com"),
     "streamable": ("streamable.com",),
-    "douyin": ("douyin.com", "douyinvod.com", "douyinpic.com", "byteimg.com", "byteoversea.com"),
+    "douyin": ("douyin.com", "douyinvod.com", "douyinpic.com", "byteimg.com", "byteoversea.com", "snssdk.com"),
+    "ssstik": ("tikcdn.io",),
+    "fastdl": ("snapcdn.app", "rapidcdn.app", "cdninstagram.com", "fbcdn.net"),
+    "threadster": ("acxcdn.com", "cdninstagram.com", "fbcdn.net"),
+    "tvd": ("twimg.com",),
     "threads": ("fbcdn.net", "cdninstagram.com", "threads.com"),
     "weibo": ("sinaimg.cn", "weibocdn.com", "weibo.com"),
     "spotify": ("scdn.co",),
@@ -203,6 +208,87 @@ def tikwm_media_urls(data: dict) -> list[tuple[str, str]]:
     return [(urljoin("https://www.tikwm.com/", url), "video")] if isinstance(url, str) else []
 
 
+DOUYIN_MOBILE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15 "
+                    "(KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1")
+DOUYIN_DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+DOUYIN_TTWID_TTL = 600.0
+_douyin_ttwid_cache: tuple[float, str] | None = None
+
+
+def _find_key(obj: object, key: str) -> object:
+    stack: list[object] = [obj]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            if key in current:
+                return current[key]
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return None
+
+
+def douyin_router_media(markup: str) -> list[tuple[str, str]]:
+    """Read the aweme payload embedded in the iesdouyin share page SSR data.
+
+    The anonymous share page carries ``window._ROUTER_DATA`` with
+    ``videoInfoRes.item_list[0]``; a ``ttwid`` cookie is required for the
+    full payload, otherwise the page is an empty shell. Image posts
+    (``/note/``) expose ``images`` instead of a ``play_addr``; the plain
+    ``playwm`` address carries a watermark, the ``play`` variant does not.
+    """
+    match = re.search(r"window\._ROUTER_DATA\s*=\s*(\{.*?\})\s*</script>", markup, re.DOTALL)
+    if not match:
+        return []
+    try:
+        data = json.loads(match.group(1))
+    except ValueError:
+        return []
+    info = _find_key(data, "videoInfoRes")
+    items = info.get("item_list") if isinstance(info, dict) else None
+    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+        return []
+    item = items[0]
+    images: list[tuple[str, str]] = []
+    for image in (item.get("images") or [])[:LIMIT]:
+        if not isinstance(image, dict):
+            continue
+        url_list = image.get("url_list") or []
+        url = url_list[0] if url_list else image.get("url")
+        if isinstance(url, str) and allowed_media_url(url, "douyin"):
+            images.append((url, "photo"))
+    if images:
+        return images
+    video = item.get("video") or {}
+    play_list = ((video.get("play_addr") or {}).get("url_list") or []) if isinstance(video, dict) else []
+    play = play_list[0] if play_list else None
+    if isinstance(play, str):
+        play = play.replace("/playwm/", "/play/")
+        if allowed_media_url(play, "douyin"):
+            return [(play, "video")]
+    return []
+
+
+async def douyin_ttwid(client: httpx.AsyncClient) -> str:
+    """Mint (and briefly cache) the anonymous ttwid cookie Douyin requires."""
+    global _douyin_ttwid_cache
+    now = time.monotonic()
+    if _douyin_ttwid_cache and now - _douyin_ttwid_cache[0] < DOUYIN_TTWID_TTL:
+        return _douyin_ttwid_cache[1]
+    payload = {"region": "cn", "aid": 1768, "needFparam": "0",
+               "unionHost": "https://ttwid.bytedance.com", "service": "www.ixigua.com",
+               "migrate_info": {"ticket": "", "src": "ucp"}, "cbUrlProtocol": "https"}
+    try:
+        response = await client.post("https://ttwid.bytedance.com/ttwid/union/register/", json=payload,
+                                     headers={"Content-Type": "application/json", "User-Agent": DOUYIN_DESKTOP_UA})
+        cookie = (response.headers.get("set-cookie", "") or "").split(";")[0]
+    except (httpx.HTTPError, ValueError):
+        return ""
+    if cookie:
+        _douyin_ttwid_cache = (now, cookie)
+    return cookie
+
+
 class _Meta(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
@@ -309,13 +395,32 @@ async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple
                         if allowed_media_url(candidate, "streamable"):
                             urls = [(candidate, "video")]
                             break
-            elif link.platform == "douyin" and "/video/" in urlsplit(link.url).path:
-                response = await client.get(link.url)
-                response.raise_for_status()
-                parser = _Meta()
-                parser.feed(response.text[:3_000_000])
-                candidate = parser.values.get("og:video") or parser.values.get("og:video:secure_url")
-                urls = [(candidate, "video")] if candidate and allowed_media_url(candidate, "douyin") else []
+            elif link.platform == "douyin":
+                path = urlsplit(link.url).path
+                match = re.search(r"/share/(?:video|slides)/(\d+)|/(?:video|note)/(\d+)", path)
+                urls = []
+                if match:
+                    item_id = next(group for group in match.groups() if group)
+                    cookie = await douyin_ttwid(client)
+                    headers = {"User-Agent": DOUYIN_MOBILE_UA, "Referer": "https://www.douyin.com/"}
+                    if cookie:
+                        headers["Cookie"] = cookie
+                    try:
+                        page = await client.get(f"https://www.iesdouyin.com/share/video/{item_id}/", headers=headers)
+                        page.raise_for_status()
+                        urls = douyin_router_media(page.text[:3_000_000])
+                    except (httpx.HTTPError, ValueError):
+                        urls = []
+                if not urls and "/video/" in path:
+                    try:
+                        response = await client.get(link.url)
+                        response.raise_for_status()
+                        parser = _Meta()
+                        parser.feed(response.text[:3_000_000])
+                        candidate = parser.values.get("og:video") or parser.values.get("og:video:secure_url")
+                        urls = [(candidate, "video")] if candidate and allowed_media_url(candidate, "douyin") else []
+                    except (httpx.HTTPError, ValueError):
+                        urls = []
             else:
                 return 0, "unsupported platform"
             count = await _stream_items(client, urls, link.platform, folder, max_bytes, "direct")
