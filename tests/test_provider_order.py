@@ -23,7 +23,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertFalse(looks_private("zaman aşımı"))
 
     def test_provider_routes(self):
-        expected = {"instagram": 10, "facebook": 5, "reddit": 5, "x": 7, "tiktok": 7}
+        expected = {"instagram": 11, "facebook": 6, "reddit": 5, "x": 8, "tiktok": 7}
         for platform, base_count in expected.items():
             with self.subTest(platform=platform):
                 self.assertEqual(len(provider_order(platform)), base_count)
@@ -42,6 +42,9 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertIn("ssstik", provider_order("tiktok"))
         self.assertIn("snaptik", provider_order("tiktok"))
         self.assertIn("tvd", provider_order("x"))
+        self.assertIn("savetwt", provider_order("x"))
+        self.assertIn("snapsave", provider_order("facebook"))
+        self.assertIn("snapsave", provider_order("instagram"))
         # TikTokIO's endpoint now redirects to its homepage (301), so the
         # dormant client stays out of the live rotation.
         self.assertNotIn("tiktokio", provider_order("tiktok"))

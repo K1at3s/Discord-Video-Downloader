@@ -1,5 +1,13 @@
 # Görevler
 
+## Sağlayıcı araştırması dördüncü tur — 12 Aralık 2026
+
+- [x] **SaveTWT (X)** — ikinci turda elenmişti; doğru token akışıyla çalışıyor. `_token` + `/download`, sonuç sayfasından Best kalite `dl.savetwt.com` bağlantısı; fotoğraflar 422 verdiği için video-only. TVD sonrası. Canlı doğrulandı (293 KB MP4).
+- [x] **SnapSave (Facebook)** — Dean Edwards paket çözücü (JS çalıştırmadan) ile 720p sesli rapidcdn bağlantısı. Üçüncü turda zaman aşımı diye elenmişti. GenDownload sonrası. Canlı doğrulandı (12,5 MB MP4).
+- [x] **SnapSave (Instagram)** — aynı çözücüyle yalın `action.php` ucu; JWT yükünden tür sınıflandırması, karusel desteği, reel'de video-only filtre. FastDL sonrası. Canlı doğrulandı (6 fotoğraf).
+- [x] **Ölü adaylar elendi** — Savetik/TikDownloader (Cloudflare/tarayıcı taklidi şart), Douyin `iteminfo` (şifreli yanıt), Spotisaver/Spotmate (çok adımlı imzalı akış; Spotmate bölümde `error_url`). Ayrıntılar `PROVIDERS.md` dördüncü tur bölümünde.
+- [ ] **Spotify Music arama yedeği** — `ytmsearch:` öneki kurulu yt-dlp'de yok; Music URL sonuçlarında süre eksik. Daha iyi bir eşleştirme tasarımı gerek; ertelendi.
+
 ## Sağlayıcı araştırması üçüncü tur — 11 Aralık 2026
 
 - [x] **SnapTik (TikTok)** — AES challenge + JS semantikli cevap, `X-Verify` başlığı; doğrudan rapidcdn bağlantısı, SSSTik sonrası. Canlı doğrulandı (3,9 MB MP4). HD vekili 403 verdiği için son çare alanı olarak duruyor.
