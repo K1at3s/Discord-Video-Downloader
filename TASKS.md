@@ -1,5 +1,12 @@
 # Görevler
 
+## Sağlayıcı araştırması dokuzuncu tur — 12 Aralık 2026
+
+- [x] **Yeni rota eklenmedi — doygunluk doğrulandı** — alan adı yoklaması, ctweb ürün listesi ve GitHub taraması aynı sonuca vardı: bakımlı, anahtarsız, barındırılan yeni hizmet kalmadı.
+- [x] **Spotify alan adları elendi** — spotify-downloader.com/spotifydownloader.com bozuk sertifika + yönlendirme sayfası.
+- [x] **Diğer adaylar elendi** — ssyoutube.com (obfuscate akış, açık uç yok), easydown.org (ücretli API), fdown.isuru.eu.org (fdown ailesi, kapsama yeterli).
+- [ ] **Spotify Music arama yedeği** — yt-dlp sürümünde Music önekleri yok; sürüm değişmedikçe ertelendi. Bunun dışında açık görev kalmadı.
+
 ## Sağlayıcı araştırması sekizinci tur — 12 Aralık 2026
 
 - [x] **Yeni rota eklenmedi** — kalan ince platformlar ve ertelenmiş görevler yeniden yoklandı; adaylar tükendi.
