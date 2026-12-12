@@ -64,6 +64,7 @@ MEDIA_HOSTS = {
                 "tiktokcdn-eu.com", "tiktokv.com", "byteoversea.com"),
     "fastdl": ("snapcdn.app", "rapidcdn.app", "cdninstagram.com", "fbcdn.net"),
     "threadster": ("acxcdn.com", "cdninstagram.com", "fbcdn.net"),
+    "ctweb": ("cdninstagram.com", "fbcdn.net"),
     "tvd": ("twimg.com",),
     "savetwt": ("savetwt.com",),
     "snapsave": ("rapidcdn.app", "snapcdn.app"),

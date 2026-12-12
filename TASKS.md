@@ -1,5 +1,11 @@
 # Görevler
 
+## Sağlayıcı araştırması yedinci tur — 12 Aralık 2026
+
+- [x] **ctweb (Threads)** — `threads-video-downloader.com` ana sayfasındaki `key_h`/`api_` alanları + `postUrl` ile `api.ctweb.in` ucuna POST; doğrudan CDN bağlantıları uzantıya göre sınıflandırılır. Threadster sonrası. Fotoğraf canlı doğrulandı (632 KB JPEG); video ayrımı birim testleriyle doğrulandı, canlı video örneği bulunamadı.
+- [x] **Ölü/koşullu adaylar elendi** — threadsdownloader.com (bırakılmış), threadsdownloader.app (`error_video`, doğrulanamadı), weibodownloader.com (giriş istiyor), ytmp3.mobi (init ucu 404), fdownloader.net (Turnstile), streamabledownloader.com (Cloudflare), weibo alan adları (DNS yok). Ayrıntılar `PROVIDERS.md` yedinci tur bölümünde.
+- [ ] **Spotify Music arama yedeği** — `ytmsearch:` öneki kurulu yt-dlp'de yok; Music URL sonuçlarında süre eksik. Daha iyi bir eşleştirme tasarımı gerek; ertelendi.
+
 ## Sağlayıcı araştırması altıncı tur — 12 Aralık 2026
 
 - [x] **TikDownloader + Savetik (Douyin)** — beşinci tur rotaları Douyin'de de `ok` dönüyor; snapcdn JWT'leri `zjcdn.com` adresine çözülüp filigransız MP4 iniyor. SSR sonrası, yt-dlp öncesi. Canlı doğrulandı (6,3 MB MP4). SSSTik'in Douyin ucu boş döndüğü için kullanılmadı.

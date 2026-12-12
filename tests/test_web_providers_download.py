@@ -1008,3 +1008,66 @@ class Round6ProviderTests(unittest.IsolatedAsyncioTestCase):
         with patch("media_bot.web_providers.shared_client", return_value=client):
             count, err = await download_web("redditdownloader", link, tmp, 1000)
         self.assertEqual((count, err), (0, "no form token"))
+
+
+class Round7ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _tmp(self):
+        import shutil
+        import tempfile
+
+        d = Path(tempfile.mkdtemp(prefix="wp7-"))
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        return d
+
+    def test_ctweb_parser_classifies_by_extension(self):
+        from media_bot.web_providers import _ctweb_urls
+
+        photo = "https://scontent-iad3-1.cdninstagram.com/v/t51.82787-15/123_n.jpg?stp=dst-jpg"
+        video_a = "https://scontent-iad3-1.cdninstagram.com/v/t51.82787-15/456_n.mp4?stp=dst-mp4"
+        video_b = "https://scontent-iad3-1.cdninstagram.com/v/t51.82787-15/456_low.mp4"
+        markup = (
+            f'<a href="{photo}">Download</a>'
+            f'<a href="{photo}">dup</a>'
+            '<a href="https://evil.example/x.jpg">evil</a>'
+            '<a href="https://example.com/page">other</a>'
+        )
+        self.assertEqual(_ctweb_urls(markup), [(photo, "photo")])
+        # Video-only posts may list quality variants; keep the first.
+        markup = f'<a href="{video_a}">Download Video</a><a href="{video_b}">SD</a>'
+        self.assertEqual(_ctweb_urls(markup), [(video_a, "video")])
+        # Mixed carousels keep every item in order.
+        markup = f'<a href="{photo}">Image</a><a href="{video_a}">Video</a>'
+        self.assertEqual(_ctweb_urls(markup), [(photo, "photo"), (video_a, "video")])
+        self.assertEqual(_ctweb_urls("<html/>"), [])
+
+    async def test_ctweb_flow(self):
+        tmp = self._tmp()
+        link = PostLink("threads", "https://www.threads.com/@nasa/post/DaDiBxclMT9", "DaDiBxclMT9")
+        home = ('<input type="hidden" name="key_h" value="KEYH7">'
+                '<input type="hidden" name="api_" value="API7">')
+        photo = "https://scontent-iad3-1.cdninstagram.com/v/t51.82787-15/123_n.jpg?stp=dst-jpg"
+        result = f'<div id="download-section"><a href="{photo}">Download</a></div>'
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text=home),
+                            post=lambda *a, **k: FakeResponse(text=result))
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+            count, err = await download_web("ctweb", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(streamed, [photo])
+        posted = client.requests[1][2]["data"]
+        self.assertEqual(posted["key_h"], "KEYH7")
+        self.assertEqual(posted["api_"], "API7")
+        self.assertEqual(posted["postUrl"], link.url)
+        self.assertIn("api.ctweb.in", client.requests[1][1])
+
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text="<html/>"))
+        with patch("media_bot.web_providers.shared_client", return_value=client):
+            count, err = await download_web("ctweb", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "no form token"))

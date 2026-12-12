@@ -44,6 +44,8 @@ TIKDOWNLOADER_BASE = "https://tikdownloader.io"
 SAVETIK_BASE = "https://savetik.co"
 GETVID_BASE = "https://getfvid.com"
 REDDITDOWNLOADER_BASE = "https://redditdownloader.com"
+CTWEB_BASE = "https://threads-video-downloader.com"
+CTWEB_API = "https://api.ctweb.in/primium/threads-downloader/api.php"
 
 try:  # Optional at import time so a missing wheel cannot break the bot.
     from curl_cffi import requests as _curl_requests
@@ -345,6 +347,35 @@ def _threadster_urls(markup: str) -> list[tuple[str, str]]:
             found.append((chosen, kind))
         if len(found) == MAX_MEDIA_ITEMS:
             break
+    return found
+
+
+def _ctweb_urls(markup: str) -> list[tuple[str, str]]:
+    """ctweb result fragment: direct CDN anchors (no proxy or JWT wrapper),
+    one per media item. The kind comes from the file extension, falling
+    back to the button label. A video-only post may list several quality
+    variants, so only the first video is kept in that case."""
+    parser = _MediaHTML()
+    parser.feed(markup)
+    found: list[tuple[str, str]] = []
+    for item in parser.anchors:
+        url = str(item["href"])
+        if not allowed_media_url(url, "ctweb"):
+            continue
+        path = urlsplit(url).path.lower()
+        label = str(item["text"]).lower()
+        if path.endswith((".mp4", ".m4v", ".mov", ".webm")) or "video" in label:
+            kind = "video"
+        elif path.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")) or "image" in label or "photo" in label:
+            kind = "photo"
+        else:
+            continue
+        if (url, kind) not in found:
+            found.append((url, kind))
+        if len(found) == MAX_MEDIA_ITEMS:
+            break
+    if found and all(kind == "video" for _, kind in found):
+        return found[:1]
     return found
 
 
@@ -930,6 +961,27 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 response.raise_for_status()
                 urls = _threadster_urls(response.text)
                 source = "threadster"
+            elif name == "ctweb" and link.platform == "threads":
+                # The frontend at threads-video-downloader.com posts its two
+                # rotating hidden tokens plus the post URL to a ctweb.in API
+                # endpoint, which answers with direct CDN anchors.
+                home = await client.get(CTWEB_BASE + "/", follow_redirects=True)
+                home.raise_for_status()
+                tokens: dict[str, str] = {}
+                for field in ("key_h", "api_"):
+                    match = (re.search(rf'name="{field}"[^>]*value="([^"]*)"', home.text)
+                             or re.search(rf'value="([^"]*)"[^>]*name="{field}"', home.text))
+                    if not match:
+                        return 0, "no form token"
+                    tokens[field] = match.group(1)
+                response = await client.post(CTWEB_API,
+                    data={**tokens, "postUrl": link.url.split("?")[0]},
+                    headers={"Origin": CTWEB_BASE, "Referer": CTWEB_BASE + "/",
+                             "Content-Type": "application/x-www-form-urlencoded",
+                             "X-Requested-With": "XMLHttpRequest"}, follow_redirects=True)
+                response.raise_for_status()
+                urls = _ctweb_urls(response.text)
+                source = "ctweb"
             elif name == "tvd" and link.platform == "x":
                 # The site 301s / to its canonical host; follow per-request
                 # because the shared web client otherwise refuses redirects.
