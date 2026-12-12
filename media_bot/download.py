@@ -194,13 +194,13 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     elif platform == "tiktok":
         providers = ("direct", "ssstik", "snaptik", "tikdownloader", "savetik", "gendownload", "yt-dlp", "gallery-dl")
     elif platform == "facebook":
-        providers = ("direct", "gendownload", "snapsave", "gallery-dl", "yt-dlp", "vette")
+        providers = ("direct", "gendownload", "snapsave", "getfvid", "gallery-dl", "yt-dlp", "vette")
     elif platform == "x":
         providers = ("direct", "tvd", "savetwt", "tweeload", "gendownload", "gallery-dl", "yt-dlp")
     elif platform == "threads":
         providers = ("threadsdl", "threadster", "threads-page", "yt-dlp", "vette")
     elif platform == "douyin":
-        providers = ("yt-dlp", "direct")
+        providers = ("direct", "tikdownloader", "savetik", "yt-dlp")
     elif platform == "weibo":
         providers = ("direct", "gallery-dl", "yt-dlp")
     elif platform == "streamable":
@@ -208,7 +208,7 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     else:
         # Reddit's anonymous .json endpoint frequently returns 403; try the
         # video services first and leave JSON as a last-resort legacy route.
-        providers = ("rapidsave", "vette", "gallery-dl", "yt-dlp", "direct")
+        providers = ("rapidsave", "redditdownloader", "vette", "gallery-dl", "yt-dlp", "direct")
     if cobalt_enabled and platform in {"instagram", "facebook", "reddit", "x", "tiktok", "streamable"}:
         providers = providers[:1] + ("cobalt",) + providers[1:]
     if platform == "x":
@@ -273,6 +273,12 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
             return (0 if count else 1), error
         except TimeoutError:
             return -1, "zaman aşımı"
+    if name == "redditdownloader":
+        try:
+            count, error = await asyncio.wait_for(download_web(name, link, target, max_bytes, cookie_file), timeout=120)
+            return (0 if count else 1), error
+        except TimeoutError:
+            return -1, "zaman aşımı"
     if name == "indownio":
         try:
             count, error = await asyncio.wait_for(download_indownio(link, target, max_bytes), timeout=150)
@@ -281,7 +287,7 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
             return -1, "zaman aşımı"
     if name in {"indown", "tiktokio", "rapidsave", "btch", "vette", "embed", "threads-page", "threadsdl",
                 "ssstik", "snaptik", "fastdl", "threadster", "tvd", "savetwt", "snapsave",
-                "tweeload", "tikdownloader", "savetik"}:
+                "tweeload", "tikdownloader", "savetik", "getfvid"}:
         try:
             count, error = await asyncio.wait_for(download_web(name, link, target, max_bytes, cookie_file), timeout=30)
             return (0 if count else 1), error
