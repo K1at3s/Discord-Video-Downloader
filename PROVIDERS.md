@@ -86,6 +86,22 @@ Bu turda elenen adaylar (canlı yoklama sonuçları):
 - **Douyin `iteminfo` API:** `iesdouyin.com/web/api/v2/aweme/iteminfo/` 200 dönmesine karşın `status_msg: encrypt_data_miss` ile şifreli yanıt istiyor; SSR `direct` yolu sürüyor.
 - **Spotisaver / Spotmate (Spotify):** İkisi de çok adımlı imzalı akışlar kullanıyor; Spotmate bölüm bağlantılarında daha önce `error_url` vermişti. Spotify akışı YouTube eşleşmesi üzerinden cookie'siz sürüyor, bu turda yeni Spotify rotası eklenmedi.
 
+## Aralık 2026 beşinci tur (12 Aralık 2026)
+
+Dördüncü turda Cloudflare nedeniyle elenen TikTok sitelerinin, indown.io'da zaten kullanılan `curl_cffi` tarayıcı taklidiyle açılabildiği görüldü. TweeLoad da doğru oturum akışıyla yeniden yoklandı.
+
+| Yeni rota | Platform | Nasıl çalışır | Canlı doğrulama |
+| --- | --- | --- | --- |
+| `tweeload` | X | `/en` ana sayfası ziyaret edilip `/en/download` formu gönderilir; sonuç satırları `downloads.acxcdn.com` vekilinden gelir ve JWT içindeki asıl `twimg` adresi çözülüp doğrudan indirilir. Video, tek fotoğraf ve fotoğraf karuselleri desteklenir. Sıra: SaveTWT'den hemen sonra. | Gerçek video (293 KB MP4) ve 7 fotoğraflık karusel (7/7 JPEG) indirildi |
+| `tikdownloader` | TikTok | Cloudflare düz istemciyi 403 ile engellediği için sonuç, `curl_cffi` Chrome taklidi oturumuyla `/api/ajaxSearch` çağrısından alınır. `tik-button-dl` düğmelerinden HD (yoksa MP4 [1]) seçilir; `snapcdn.app` vekil bağlantısındaki JWT çözülüp TikTok CDN adresi doğrudan indirilir, MP3 düğmesi atlanır. Sıra: SnapTik'ten hemen sonra. | Gerçek video HD kalitede indirildi (12,0 MB MP4); fotoğraf gönderileri için ayrıştırıcı `image-item` görsellerini alır (birim testlerle doğrulandı) |
+| `savetik` | TikTok | TikDownloader ile aynı arka ucu kullanır; farkı, ana sayfadaki `k_exp`/`k_token` çiftiyle gönderilen ajax isteğidir. Aynı düğme seçimi ve JWT çözme uygulanır. Sıra: TikDownloader'dan hemen sonra. | Gerçek video HD kalitede indirildi (12,0 MB MP4) |
+
+Bu turda elenen adaylar (canlı yoklama sonuçları):
+
+- **SnapInsta (Instagram):** Ana sayfa ve token çifti `curl_cffi` ile alınıyor ancak ajax yanıtı "The authentication token is invalid" veriyor; sayfada Cloudflare Turnstile widget'ı da var. FastDL/SnapSave aynı aileyi zaten kapsadığı için bağlanmadı.
+- **SoundLoaders (Spotify):** Spotimate ile aynı `spotimate.app` akışının kopyası; bölüm bağlantılarında daha önce `error_url` görülmüştü. Spotify akışı YouTube eşleşmesi üzerinden cookie'siz sürüyor.
+- **ytmp3 / ytmp3gg (YouTube):** İkisi de birincil olarak zaten bağlı olan Convert1s hub'ını kullanıyor; yeni bağımsız rota değiller.
+
 ## YouTube seçimi
 
 [Discord Components V2](https://discord.com/developers/docs/components/overview) düğmeleri Python tarafında [discord.py `LayoutView`](https://discordpy.readthedocs.io/en/stable/interactions/api.html#discord.ui.LayoutView) ile kuruldu. MP3, 360p, 720p ve 1080p seçenekleri bağlantıyı paylaşana gösterilir.

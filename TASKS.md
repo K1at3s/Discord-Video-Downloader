@@ -1,5 +1,13 @@
 # Görevler
 
+## Sağlayıcı araştırması beşinci tur — 12 Aralık 2026
+
+- [x] **TweeLoad (X)** — oturum çerezli `/en/download` akışı; acxcdn vekil JWT'si çözülüp doğrudan twimg adresinden indirilir. Video + fotoğraf + karusel. SaveTWT sonrası. Canlı doğrulandı (293 KB MP4; 7/7 JPEG karusel).
+- [x] **TikDownloader (TikTok)** — Cloudflare nedeniyle `curl_cffi` Chrome taklidiyle ajaxSearch; HD düğmesi seçilip snapcdn JWT'si TikTok CDN adresine çözülür. SnapTik sonrası. Canlı doğrulandı (12,0 MB HD MP4).
+- [x] **Savetik (TikTok)** — aynı arka uç, `k_exp`/`k_token` çiftli varyant; aynı düğme seçimi ve JWT çözme. TikDownloader sonrası. Canlı doğrulandı (12,0 MB HD MP4).
+- [x] **Ölü adaylar elendi** — SnapInsta (Turnstile + geçersiz token), SoundLoaders (Spotimate kopyası), ytmp3/ytmp3gg (Convert1s kopyası). Ayrıntılar `PROVIDERS.md` beşinci tur bölümünde.
+- [ ] **Spotify Music arama yedeği** — `ytmsearch:` öneki kurulu yt-dlp'de yok; Music URL sonuçlarında süre eksik. Daha iyi bir eşleştirme tasarımı gerek; ertelendi.
+
 ## Sağlayıcı araştırması dördüncü tur — 12 Aralık 2026
 
 - [x] **SaveTWT (X)** — ikinci turda elenmişti; doğru token akışıyla çalışıyor. `_token` + `/download`, sonuç sayfasından Best kalite `dl.savetwt.com` bağlantısı; fotoğraflar 422 verdiği için video-only. TVD sonrası. Canlı doğrulandı (293 KB MP4).

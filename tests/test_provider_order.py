@@ -23,7 +23,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertFalse(looks_private("zaman aşımı"))
 
     def test_provider_routes(self):
-        expected = {"instagram": 11, "facebook": 6, "reddit": 5, "x": 8, "tiktok": 7}
+        expected = {"instagram": 11, "facebook": 6, "reddit": 5, "x": 9, "tiktok": 9}
         for platform, base_count in expected.items():
             with self.subTest(platform=platform):
                 self.assertEqual(len(provider_order(platform)), base_count)
@@ -43,6 +43,9 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertIn("snaptik", provider_order("tiktok"))
         self.assertIn("tvd", provider_order("x"))
         self.assertIn("savetwt", provider_order("x"))
+        self.assertIn("tweeload", provider_order("x"))
+        self.assertIn("tikdownloader", provider_order("tiktok"))
+        self.assertIn("savetik", provider_order("tiktok"))
         self.assertIn("snapsave", provider_order("facebook"))
         self.assertIn("snapsave", provider_order("instagram"))
         # TikTokIO's endpoint now redirects to its homepage (301), so the

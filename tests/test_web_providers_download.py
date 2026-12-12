@@ -775,3 +775,112 @@ class Round4ProviderTests(unittest.IsolatedAsyncioTestCase):
         with patch("media_bot.web_providers.shared_client", return_value=FakeClient()):
             count, err = await download_web("snapsave", photo, tmp, 1000)
         self.assertEqual((count, err), (0, "video links only"))
+
+
+class Round5ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _tmp(self):
+        import shutil
+        import tempfile
+
+        d = Path(tempfile.mkdtemp(prefix="wp5-"))
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        return d
+
+    def test_tweeload_parser_unwraps_jwt(self):
+        from media_bot.web_providers import _tweeload_urls
+
+        video = f"https://downloads.acxcdn.com/tweeload/video?token={_jwt('https://video.twimg.com/v.mp4')}"
+        photo = f"https://downloads.acxcdn.com/tweeload/image?token={_jwt('https://pbs.twimg.com/a.jpg')}"
+        markup = (
+            f'<a class="download__item__info__actions__button" href="{video}">720p</a>'
+            f'<a class="download__item__info__actions__button" href="{photo}">Original</a>'
+            f'<a class="download__item__info__actions__button" href="{video}">dup</a>'
+            '<a class="download__item__info__actions__button" href="https://evil.example/x.mp4">evil</a>'
+            f'<a href="{photo}">not a button</a>'
+        )
+        self.assertEqual(_tweeload_urls(markup), [
+            ("https://video.twimg.com/v.mp4", "video"),
+            ("https://pbs.twimg.com/a.jpg", "photo"),
+        ])
+        self.assertEqual(_tweeload_urls("<html/>"), [])
+
+    async def test_tweeload_flow(self):
+        tmp = self._tmp()
+        link = PostLink("x", "https://x.com/u/status/123", "123")
+        proxied = f"https://downloads.acxcdn.com/tweeload/video?token={_jwt('https://video.twimg.com/v.mp4')}"
+        result = f'<a class="download__item__info__actions__button" href="{proxied}">720p</a>'
+        client = FakeClient(post=lambda *a, **k: FakeResponse(text=result))
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+            count, err = await download_web("tweeload", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(streamed, ["https://video.twimg.com/v.mp4"])
+        self.assertEqual(client.requests[1][2]["data"]["url"], link.url)
+
+    def test_tiktok_ajax_parser_prefers_hd_and_skips_mp3(self):
+        from media_bot.web_providers import _tiktok_ajax_urls
+
+        def snap(original: str) -> str:
+            return f"https://dl.snapcdn.app/get?token={_jwt(original)}"
+
+        markup = (
+            f'<a class="tik-button-dl button dl-success" href="{snap("https://v16m.tiktokcdn-us.com/sd.mp4")}">Download MP4 [1]</a>'
+            '<a class="tik-button-dl button dl-success" href="https://v16m.tiktokcdn-us.com/mirror.mp4">Download MP4 [2]</a>'
+            f'<a class="tik-button-dl button dl-success" href="{snap("https://v16.tokcdn.com/hd.mp4")}">Download MP4 HD</a>'
+            f'<a class="tik-button-dl button dl-success" href="{snap("https://v16.tiktokcdn-us.com/a.mp3")}">Download MP3</a>'
+        )
+        self.assertEqual(_tiktok_ajax_urls(markup, "tikdownloader"),
+                         [("https://v16.tokcdn.com/hd.mp4", "video")])
+        # Without the HD button the [1] mirror wins over [2].
+        markup = (
+            f'<a class="tik-button-dl button dl-success" href="{snap("https://v16m.tiktokcdn-us.com/sd.mp4")}">Download MP4 [1]</a>'
+            '<a class="tik-button-dl button dl-success" href="https://v16m.tiktokcdn-us.com/mirror.mp4">Download MP4 [2]</a>'
+        )
+        self.assertEqual(_tiktok_ajax_urls(markup, "savetik"),
+                         [("https://v16m.tiktokcdn-us.com/sd.mp4", "video")])
+
+    def test_tiktok_ajax_parser_photo_fallback(self):
+        from media_bot.web_providers import _tiktok_ajax_urls
+
+        markup = (
+            '<div class="image-item"><img src="https://p16.tiktokcdn-us.com/a.jpg"></div>'
+            '<div class="photo-item"><img src="https://p16.tiktokcdn-us.com/b.jpg"></div>'
+            '<img src="https://evil.example/c.jpg">'
+        )
+        self.assertEqual(_tiktok_ajax_urls(markup, "tikdownloader"), [
+            ("https://p16.tiktokcdn-us.com/a.jpg", "photo"),
+            ("https://p16.tiktokcdn-us.com/b.jpg", "photo"),
+        ])
+
+    async def test_curl_ajax_flows(self):
+        tmp = self._tmp()
+        link = PostLink("tiktok", "https://www.tiktok.com/@u/video/123", "123")
+        proxied = f"https://dl.snapcdn.app/get?token={_jwt('https://v16m.tiktokcdn-us.com/sd.mp4')}"
+        markup = f'<a class="tik-button-dl button dl-success" href="{proxied}">Download MP4 [1]</a>'
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        for name, resolver in (("tikdownloader", "_tikdownloader_markup"), ("savetik", "_savetik_markup")):
+            streamed.clear()
+            with patch("media_bot.web_providers.shared_client", return_value=FakeClient()), \
+                 patch(f"media_bot.web_providers.{resolver}", return_value=markup), \
+                 patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+                count, err = await download_web(name, link, tmp, 1000)
+            self.assertEqual((count, err), (1, ""), name)
+            self.assertEqual(streamed, ["https://v16m.tiktokcdn-us.com/sd.mp4"], name)
+
+        with patch("media_bot.web_providers.shared_client", return_value=FakeClient()), \
+             patch("media_bot.web_providers._tikdownloader_markup", side_effect=ValueError("no form token")):
+            count, err = await download_web("tikdownloader", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "no form token"))
