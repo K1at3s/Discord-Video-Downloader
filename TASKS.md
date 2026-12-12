@@ -1,5 +1,10 @@
 # Görevler
 
+## Sağlayıcı araştırması on ikinci tur — 12 Aralık 2026
+
+- [x] **iiilab / weibo.iiilab.com (Weibo, Threads, çoklu platform) elendi** — `POST https://webapi.iiilab.com/api/web/extract` JSON `{url, site}`; `G-Timestamp` + `G-Footer = MD5(url+site+timestamp+KEY)` imzası (anahtar site JS'inde açık). Weibo için imzalı `su27.net` proxy MP4 (90,9 MB, `ftypisom`) döndü, ancak birkaç denemeden sonra `400 ShowSponsorAds` ("işlem çok sık, yarın tekrar gelin") günlük kotası tetiklendi. Girişsiz ama kota duvarlı; bot sağlayıcısı olamaz.
+- [x] **Diğer Weibo/evrensel adaylar** — `weibomiaopai.com` API ücretli/kapalı (`video.justyy.workers.dev` 401), dlpanda yalnızca TikTok/Douyin, `xiazaitool.com`/`savevideo.me` Weibo desteklemiyor, 9xbuddy/savethevideo Weibo sonucuz. Yeni rota eklenmedi.
+
 ## Sağlayıcı araştırması on birinci tur — 12 Aralık 2026
 
 - [x] **snapdouyin.com (Douyin)** — Laravel `_token` + `POST /download`; `data.downloads` içinden doğrudan douyinvod MP4. Ses atlanır, fotoğraf gönderileri galeri olarak iner. SSR sonrası, TikDownloader öncesi. Canlı doğrulandı (3,68 MB MP4); 429 hız sınırı yüzünden yalnızca yedek.
