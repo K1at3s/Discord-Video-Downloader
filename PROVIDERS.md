@@ -159,6 +159,13 @@ Bu tur da yeni rota eklenmedi; ancak bu kez farklı keşif yöntemleriyle (doğr
 
 Güncel rota sayıları (Cobalt hariç taban sayılar): Instagram 11, TikTok 9, X 9, Facebook 7, Threads 6, Reddit 6, Douyin 4, Weibo 3, Streamable 2; Bluesky resmî API akışıyla, Spotify YouTube eşleşmesiyle sürüyor. Dokuz tur sonunda her platform için ücretsiz/barındırılan adaylar tüketildi; kalan tek ertelenmiş iş Spotify Music arama yedeği ve o da kurulu yt-dlp sürümündeki önek eksikliğine bağlı.
 
+## Aralık 2026 on ikinci tur (12 Aralık 2026)
+
+- **iiilab / weibo.iiilab.com (çoklu platform) elendi:** `POST https://webapi.iiilab.com/api/web/extract` JSON `{url, site}` çağrısı; `G-Timestamp` ve `G-Footer = MD5(url + site + timestamp + KEY)` imzası gerekiyor. Anahtar iki base64 parça olarak herkese açık JS paketinde (`JSnHKQfP` + `1IlzIQzs`). Weibo için gerçek imzalı `su27.net` proxy MP4 döndü (90,9 MB, `ftypisom`, 1080p varyant), Threads/Douyin/X yanıtları da alındı; ancak kısa denemeden sonra `400 {"code":"ShowSponsorAds","message":"..."}` günlük kota duvarı geldi ("yarın tekrar gelin"). SnapAny ile aynı sınıf (girişsiz ama kota/sponsor duvarlı) olduğu için rota eklenmedi.
+- **Diğer adaylar:** `weibomiaopai.com` ana sayfası canlı ama eski `video.justyy.workers.dev` API'si 401 `Authentication Required`; ücretli API yönlendirmesi var. `dlpanda.com` yalnızca TikTok/Douyin destekliyor. `xiazaitool.com`/`savevideo.me`/`savethevideo.com`/`9xbuddy.com`/`fetch.tube` Weibo için sonuç vermedi veya desteklemiyor. Bluesky/Douyin tarafında yeni barındırılan anahtarsız uç bulunmadı.
+
+Güncel rota sayıları (Cobalt hariç taban sayılar): Instagram 11, TikTok 9, X 9, Facebook 7, Threads 6, Reddit 6, Douyin 5, Weibo 3, Streamable 3; Bluesky resmî API akışıyla, Spotify YouTube eşleşmesiyle sürüyor.
+
 ## Aralık 2026 on birinci tur (12 Aralık 2026)
 
 - **snapdouyin.com (Douyin):** Laravel formu; ana sayfadaki `_token` ile `POST /download` (`tool=video`, `language=en`, `url`) çağrılır, `Accept: application/json` yanıtı `data.downloads` altında doğrudan `douyinvod.com` MP4 bağlantıları verir. Ses parçaları atlanır; fotoğraf gönderilerinde `image` girdileri galeri olarak indirilir. Çerez/anahtar/Turnstile yok, düz `httpx` çalışıyor. SSR `direct` sonrası, TikDownloader öncesi rotaya eklendi. Canlı doğrulandı: `https://www.douyin.com/video/6961737553342991651` → 3.676.544 baytlık MP4, `ftypisom`. Hız sınırı var (`429`, "wait a minute"), bu yüzden yalnızca yedek rota.
