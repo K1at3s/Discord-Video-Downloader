@@ -78,6 +78,7 @@ MEDIA_HOSTS = {
     "getfvid": ("fbcdn.net", "fbsbx.com"),
     "redditdownloader": ("redditdownloader.com", "acxcdn.com", "redd.it", "redditmedia.com"),
     "streamabledl": ("streamable.com",),
+    "snapdouyin": ("douyinvod.com", "douyinpic.com", "douyin.com"),
     "threads": ("fbcdn.net", "cdninstagram.com", "threads.com"),
     "weibo": ("sinaimg.cn", "weibocdn.com", "weibo.com"),
     "spotify": ("scdn.co",),

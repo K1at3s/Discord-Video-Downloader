@@ -1,5 +1,11 @@
 # Görevler
 
+## Sağlayıcı araştırması on birinci tur — 12 Aralık 2026
+
+- [x] **snapdouyin.com (Douyin)** — Laravel `_token` + `POST /download`; `data.downloads` içinden doğrudan douyinvod MP4. Ses atlanır, fotoğraf gönderileri galeri olarak iner. SSR sonrası, TikDownloader öncesi. Canlı doğrulandı (3,68 MB MP4); 429 hız sınırı yüzünden yalnızca yedek.
+- [x] **Bluesky adayları elendi** — bskydownloader.com/blueskydl.com istemci tarafı sarmalayıcı (resmî `public.api.bsky.app` + tarayıcıda HLS birleştirme); yeni sağlayıcı değil. Diğer alan adları park edilmiş.
+- [x] **Douyin/Threads diğer adayları** — douyindl.com PoW kapılı, douyinvideodownloader.com istemci tarafı, Threads adayları canlı video örneği olmadan doğrulanamıyor.
+
 ## Sağlayıcı araştırması onuncu tur — 12 Aralık 2026
 
 - [x] **streamabledl.com (Streamable)** — `POST /api/streamable`, gövde düz JSON string (video kodu); yanıt `result.files` içinde imzalı `cdn-cf-*.streamable.com` MP4'leri. Tam boy `mp4` tercih edilir, `mp4-mobile` yalnızca yedek. Doğrudan resmî API sonrası, yt-dlp öncesi. Canlı doğrulandı (82,6 MB MP4, `ftypisom`).

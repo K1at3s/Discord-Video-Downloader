@@ -1145,3 +1145,73 @@ class Round10ProviderTests(unittest.IsolatedAsyncioTestCase):
         with patch("media_bot.web_providers.shared_client", return_value=client):
             count, err = await download_web("streamabledl", link, tmp, 1000)
         self.assertEqual((count, err), (0, "untrusted media host"))
+
+
+class Round11ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _tmp(self):
+        import shutil
+        import tempfile
+
+        d = Path(tempfile.mkdtemp(prefix="wp11-"))
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        return d
+
+    def test_snapdouyin_parser_prefers_video_and_ignores_audio(self):
+        from media_bot.web_providers import _snapdouyin_urls
+
+        video = "https://v26-colds.douyinvod.com/video/tos/cn/x.mp4?a=1"
+        audio = "https://v26-colds.douyinvod.com/video/tos/cn/x.mp3?a=1"
+        photo = "https://p5-sign.douyinpic.com/tos-cn-p-0015/x~tplv-dy-360p.jpeg"
+        payload = {"success": True, "data": {"downloads": [
+            {"url": audio, "type": "audio"},
+            {"url": video, "type": "video"},
+            {"url": video, "type": "video"},
+        ]}}
+        self.assertEqual(_snapdouyin_urls(payload), [(video, "video")])
+        # Photo posts become image galleries.
+        payload = {"success": True, "data": {"downloads": [
+            {"url": photo, "type": "image"},
+        ]}}
+        self.assertEqual(_snapdouyin_urls(payload), [(photo, "photo")])
+        self.assertEqual(_snapdouyin_urls({"success": False}), [])
+        self.assertEqual(_snapdouyin_urls({"success": True, "data": {"downloads": [
+            {"url": "http://insecure.example/v.mp4", "type": "video"},
+            "garbage",
+        ]}}), [])
+
+    async def test_snapdouyin_flow_and_rejections(self):
+        tmp = self._tmp()
+        link = PostLink("douyin", "https://www.douyin.com/video/6961737553342991651", "6961737553342991651")
+        home = '<input type="hidden" name="_token" value="TOK10">'
+        video = "https://v26-colds.douyinvod.com/video/tos/cn/x.mp4?a=1"
+        body = {"success": True, "data": {"downloads": [{"url": video, "type": "video"}]}}
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text=home),
+                            post=lambda *a, **k: FakeResponse(json_data=body))
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+            count, err = await download_web("snapdouyin", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(streamed, [video])
+        posted = client.requests[1][2]["data"]
+        self.assertEqual(posted["_token"], "TOK10")
+        self.assertEqual(posted["tool"], "video")
+        self.assertEqual(posted["url"], link.url)
+        self.assertEqual(client.requests[1][2]["headers"]["Accept"], "application/json")
+
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text="<html/>"))
+        with patch("media_bot.web_providers.shared_client", return_value=client):
+            count, err = await download_web("snapdouyin", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "no form token"))
+
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text=home),
+                            post=lambda *a, **k: FakeResponse(json_data={"success": False}))
+        with patch("media_bot.web_providers.shared_client", return_value=client):
+            count, err = await download_web("snapdouyin", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "no usable media"))

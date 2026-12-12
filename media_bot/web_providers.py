@@ -47,6 +47,7 @@ REDDITDOWNLOADER_BASE = "https://redditdownloader.com"
 CTWEB_BASE = "https://threads-video-downloader.com"
 CTWEB_API = "https://api.ctweb.in/primium/threads-downloader/api.php"
 STREAMABLEDL_BASE = "https://streamabledl.com"
+SNAPDOUYIN_BASE = "https://snapdouyin.com"
 
 try:  # Optional at import time so a missing wheel cannot break the bot.
     from curl_cffi import requests as _curl_requests
@@ -629,6 +630,33 @@ def _streamabledl_urls(payload: object) -> list[tuple[str, str]]:
     return [(chosen, "video")] if chosen else []
 
 
+def _snapdouyin_urls(payload: object) -> list[tuple[str, str]]:
+    """The Laravel endpoint returns direct douyinvod MP4s (and images for
+    photo posts) under ``data.downloads``; audio tracks are ignored."""
+    if not isinstance(payload, dict) or not payload.get("success"):
+        return []
+    data = payload.get("data")
+    downloads = data.get("downloads") if isinstance(data, dict) else None
+    if not isinstance(downloads, list):
+        return []
+    videos: list[str] = []
+    photos: list[str] = []
+    for item in downloads:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            continue
+        kind = item.get("type")
+        if kind == "video" and url not in videos:
+            videos.append(url)
+        elif kind == "image" and url not in photos:
+            photos.append(url)
+    if videos:
+        return [(videos[0], "video")]
+    return [(photo, "photo") for photo in photos[:MAX_MEDIA_ITEMS]]
+
+
 def _curl_session():
     if _curl_requests is None:
         raise ValueError("curl_cffi unavailable")
@@ -1129,6 +1157,26 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 response.raise_for_status()
                 urls = _streamabledl_urls(response.json())
                 source = "streamabledl"
+            elif name == "snapdouyin" and link.platform == "douyin":
+                # The Laravel form resolves the post server-side; give it the
+                # same generous read budget as the Reddit form.
+                slow = httpx.Timeout(60, connect=10)
+                home = await client.get(SNAPDOUYIN_BASE + "/", follow_redirects=True, timeout=slow)
+                home.raise_for_status()
+                token = re.search(r'name="_token" value="([^"]+)"', home.text)
+                if not token:
+                    return 0, "no form token"
+                response = await client.post(SNAPDOUYIN_BASE + "/download",
+                    data={"_token": token.group(1), "tool": "video",
+                          "language": "en", "url": link.url.split("?")[0]},
+                    headers={"Accept": "application/json",
+                             "X-Requested-With": "XMLHttpRequest",
+                             "Origin": SNAPDOUYIN_BASE,
+                             "Referer": SNAPDOUYIN_BASE + "/"},
+                    follow_redirects=True, timeout=slow)
+                response.raise_for_status()
+                urls = _snapdouyin_urls(response.json())
+                source = "snapdouyin"
             elif name in {"tikdownloader", "savetik"} and link.platform in {"tiktok", "douyin"}:
                 # Both hosts sit behind Cloudflare; resolve the result markup
                 # with a browser-shaped curl_cffi session, then stream the
