@@ -28,7 +28,7 @@ Bu turda tüm platformların sağlayıcıları yeniden tarandı; canlı yoklamal
 | Reddit | RapidSave, vette, gallery-dl, yt-dlp, doğrudan JSON (son çare) | RapidSave bugün 200; anonim JSON güvenilir değil (bkz. API geçiş takvimi) |
 | Douyin | yt-dlp, doğrudan Open Graph | İnce platform; Docker/çerezli adaylar yukarıda değerlendirildi |
 | Weibo | gallery-dl, yt-dlp | İki aracın da destek listesinde; alternatif aday f2 çerez istiyor |
-| Streamable | Resmî API doğrudan, Cobalt, yt-dlp | Resmî API bugün 200, imzalı mp4/mp4-mobile URL'leri verdi |
+| Streamable | Resmî API doğrudan, streamabledl.com, Cobalt, yt-dlp | Resmî API bugün 200; streamabledl canlı tam MP4 (82,6 MB) verdi |
 | Bluesky | Resmî AppView API (ayrı akış) | API bugün 200; yt-dlp/gallery-dl yedeği canlı doğrulandı, bağlanmadı |
 
 ## Aralık 2026 ikinci tur (11 Aralık 2026)
@@ -159,6 +159,18 @@ Bu tur da yeni rota eklenmedi; ancak bu kez farklı keşif yöntemleriyle (doğr
 
 Güncel rota sayıları (Cobalt hariç taban sayılar): Instagram 11, TikTok 9, X 9, Facebook 7, Threads 6, Reddit 6, Douyin 4, Weibo 3, Streamable 2; Bluesky resmî API akışıyla, Spotify YouTube eşleşmesiyle sürüyor. Dokuz tur sonunda her platform için ücretsiz/barındırılan adaylar tüketildi; kalan tek ertelenmiş iş Spotify Music arama yedeği ve o da kurulu yt-dlp sürümündeki önek eksikliğine bağlı.
 
+## Aralık 2026 onuncu tur (12 Aralık 2026)
+
+Bu tur **yeni bir Streamable rotası** kazandırdı ve geri kalan adayları kapattı.
+
+- **streamabledl.com (Streamable):** `POST /api/streamable` ucuna gövde olarak düz JSON string (ör. `"o6xqa3"`) gönderilir; yanıt `result.files` dizisinde imzalı `cdn-cf-west/east.streamable.com` MP4 bağlantıları verir. Tam boy `mp4` tercih edilir, `mp4-mobile` yalnızca yedek olarak kullanılır. Çerez, anahtar ve Turnstile yok; düz `httpx` çalışıyor. Resmî `api.streamable.com` sonrası, `yt-dlp` öncesi rotaya eklendi (`streamabledl`). Canlı doğrulandı: `https://streamable.com/o6xqa3` → 82.608.844 baytlık MP4, `ftypisom` imzası, `download_media` üzerinden `streamabledl` sağlayıcısıyla.
+- **SnapAny (api.snapany.com) elendi:** Çok platformlu (Weibo, Douyin, TikTok, Threads, X, Facebook…) Next.js sitesi. `v1/extract/post` ucu HMAC-SHA256 imzası istiyor: `G-Footer = HMAC(key, link + locale + timestamp)`, anahtar site JS paketinde açık. İmza doğru üretildiğinde Weibo ve Douyin için gerçek CDN medyası döndü, ancak birkaç istekten sonra `401 free_limit_exceeded` — "reached your free usage limit. Log in to get more". Giriş duvarlı kotalı SaaS olduğu için bot sağlayıcısı olamaz. (Keşif yöntemi: Wayback CDX ile `api.snapany.com/*` uçlarını bulmak, ardından JS demetinde imza algoritmasını çözmek.)
+- **Cobalt topluluk örnekleri yeniden kontrol:** `api.cobalt.tools` → `error.api.auth.jwt.missing` (JWT zorunlu), `cobalt.canine.tools` → yalnızca statik ön yüz (POST 405), `cobalt.aeong.one` → Cloudflare 520. Self-hosted kararı değişmedi.
+- **Spotify Music arama yedeği kapandı:** CLI üzerinden de `ytsearchmusic:`/`ytmsearch:` önekleri yok (`Unsupported url scheme`); `music.youtube.com/search` sayfası 29 giriş döndürse de süreler `None`. Düz `ytsearch` süre veriyor ve zaten kullanılıyor.
+- **Alan adı taraması:** Weibo için 16, Streamable için 10, evrensel 20 aday yoklandı; canlı çıkanlar ya kotalı SaaS (SnapAny), ya aynı aile (SnapSave), ya da konu dışı (savefrom.net, 9xbuddy). Weibo adaylarının tamamı DNS'siz.
+
+Güncel rota sayıları (Cobalt hariç taban sayılar): Instagram 11, TikTok 9, X 9, Facebook 7, Threads 6, Reddit 6, Douyin 4, Weibo 3, **Streamable 3**; Bluesky resmî API akışıyla, Spotify YouTube eşleşmesiyle sürüyor.
+
 ## YouTube seçimi
 
 [Discord Components V2](https://discord.com/developers/docs/components/overview) düğmeleri Python tarafında [discord.py `LayoutView`](https://discordpy.readthedocs.io/en/stable/interactions/api.html#discord.ui.LayoutView) ile kuruldu. MP3, 360p, 720p ve 1080p seçenekleri bağlantıyı paylaşana gösterilir.
@@ -194,7 +206,7 @@ GenDownload farklı bir barındırma yedeğidir; çıkarıcı motorunun `yt-dlp`
 | [Threads](https://pypi.org/project/yt-dlp-threads/) | [threadsphotodownloader.com](https://threadsphotodownloader.com/) (`threadsdl`, normal gönderilerde çerezsiz ana yol); oturumlu açık gönderi sayfasının JSON verisi (`threads-page`: fotoğraf, video, karusel); `yt-dlp-threads` 0.1.0 video yedeği; [Social Media Downloader](https://github.com/Vette1123/social-media-downloader) web API; varsa `gallery-dl-rs` native | `/share/`, `/t/` ve `/s/` yalnızca geçerli bir Threads oturumu varken gerçek gönderiye yönleniyor; `COOKIE_FILE` ayarlandığında çözümleyici bu yönlendirmeyi takip eder. Normal gönderi bağlantıları `threadsdl` ile çerezsiz indirilebilir. Canlı doğrulandı: `/share/BAaTVei4V4` oturumla çözüldü; kanonik gönderilerde çerezsiz fotoğraf ve video alındı. |
 | [Douyin](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) | `yt-dlp`; video sayfasındaki Open Graph doğrudan URL | Kurulu `yt-dlp` Douyin çıkarıcısı içeriyor. Doğrudan yol yalnızca video gönderilerinde uygulanır; canlı Douyin dosyası denenmedi. |
 | [Weibo](https://github.com/mikf/gallery-dl/blob/master/docs/supportedsites.md) | `gallery-dl` fotoğraf/galeri; `yt-dlp` video | İki kurulu aracın Weibo çıkarıcıları doğrulandı; canlı gönderi dosyası denenmedi. |
-| [Streamable](https://streamable-support.zendesk.com/hc/en-us/articles/35415672400916-API-Documentation) | Resmî `/videos/{id}` API'si; `yt-dlp`; yerel Cobalt açıksa Cobalt | Resmî API örneğinde `200`, `mp4` ve `mp4-mobile` alanları canlı görüldü. Tam video aktarımı denenmedi. |
+| [Streamable](https://streamable-support.zendesk.com/hc/en-us/articles/35415672400916-API-Documentation) | Resmî `/videos/{id}` API'si; [streamabledl.com](https://streamabledl.com/) (`POST /api/streamable`); `yt-dlp`; yerel Cobalt açıksa Cobalt | Resmî API örneğinde `200`, `mp4` ve `mp4-mobile` alanları canlı görüldü. `streamabledl` üzerinden 82,6 MB tam MP4 canlı indirildi (imzalı CloudFront bağlantısı). |
 | [Spotify](https://developer.spotify.com/documentation/embeds/reference/oembed) | Herkese açık parça sayfası + YouTube ses sağlayıcıları | Başlık, sanatçı ve süreyle eşleşen tam YouTube kaydı MP3'e indiriliyor. Örnek parçada 3,1 MB MP3 doğrulandı. Spotify'ın korumalı ses akışı indirilmez; FLAC üretilmez. |
 
 ## İsteğe bağlı deneysel yol

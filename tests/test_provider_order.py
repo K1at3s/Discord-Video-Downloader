@@ -55,7 +55,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertIn("getfvid", provider_order("facebook"))
         self.assertEqual(provider_order("weibo"), ("direct", "gallery-dl", "yt-dlp"))
         self.assertEqual(provider_order("streamable", cobalt_enabled=True),
-                         ("direct", "cobalt", "yt-dlp"))
+                         ("direct", "cobalt", "streamabledl", "yt-dlp"))
         with self.assertRaises(ValueError):
             provider_order("spotify")
 
