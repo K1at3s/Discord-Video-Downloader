@@ -204,7 +204,7 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     elif platform == "weibo":
         providers = ("direct", "gallery-dl", "yt-dlp")
     elif platform == "streamable":
-        providers = ("direct", "yt-dlp")
+        providers = ("direct", "streamabledl", "yt-dlp")
     else:
         # Reddit's anonymous .json endpoint frequently returns 403; try the
         # video services first and leave JSON as a last-resort legacy route.
@@ -287,7 +287,7 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
             return -1, "zaman aşımı"
     if name in {"indown", "tiktokio", "rapidsave", "btch", "vette", "embed", "threads-page", "threadsdl",
                 "ssstik", "snaptik", "fastdl", "threadster", "tvd", "savetwt", "snapsave",
-                "tweeload", "tikdownloader", "savetik", "getfvid", "ctweb"}:
+                "tweeload", "tikdownloader", "savetik", "getfvid", "ctweb", "streamabledl"}:
         try:
             count, error = await asyncio.wait_for(download_web(name, link, target, max_bytes, cookie_file), timeout=30)
             return (0 if count else 1), error

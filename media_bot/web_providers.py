@@ -46,6 +46,7 @@ GETVID_BASE = "https://getfvid.com"
 REDDITDOWNLOADER_BASE = "https://redditdownloader.com"
 CTWEB_BASE = "https://threads-video-downloader.com"
 CTWEB_API = "https://api.ctweb.in/primium/threads-downloader/api.php"
+STREAMABLEDL_BASE = "https://streamabledl.com"
 
 try:  # Optional at import time so a missing wheel cannot break the bot.
     from curl_cffi import requests as _curl_requests
@@ -602,6 +603,32 @@ def _redditdownloader_urls(markup: str) -> list[tuple[str, str]]:
     return photos[:MAX_MEDIA_ITEMS]
 
 
+def _streamabledl_urls(payload: object) -> list[tuple[str, str]]:
+    """The JSON API returns signed CloudFront MP4s in ``result.files``.
+    Prefer the full-size ``mp4`` file and ignore the smaller mobile cut."""
+    if not isinstance(payload, dict) or not payload.get("success"):
+        return []
+    result = payload.get("result")
+    files = result.get("files") if isinstance(result, dict) else None
+    if not isinstance(files, list):
+        return []
+    best = None
+    fallback = None
+    for item in files:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            continue
+        if item.get("type") == "mp4":
+            best = url
+            break
+        if fallback is None:
+            fallback = url
+    chosen = best or fallback
+    return [(chosen, "video")] if chosen else []
+
+
 def _curl_session():
     if _curl_requests is None:
         raise ValueError("curl_cffi unavailable")
@@ -1089,6 +1116,19 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 response.raise_for_status()
                 urls = _redditdownloader_urls(response.text)
                 source = "redditdownloader"
+            elif name == "streamabledl" and link.platform == "streamable":
+                code = link.post_id or ""
+                if not re.fullmatch(r"[A-Za-z0-9]+", code):
+                    return 0, "unsupported Streamable URL"
+                # The site passes the bare video code as a JSON string body.
+                response = await client.post(STREAMABLEDL_BASE + "/api/streamable",
+                    content=json.dumps(code.lower()),
+                    headers={"Content-Type": "application/json",
+                             "Origin": STREAMABLEDL_BASE,
+                             "Referer": f"{STREAMABLEDL_BASE}/{code}"})
+                response.raise_for_status()
+                urls = _streamabledl_urls(response.json())
+                source = "streamabledl"
             elif name in {"tikdownloader", "savetik"} and link.platform in {"tiktok", "douyin"}:
                 # Both hosts sit behind Cloudflare; resolve the result markup
                 # with a browser-shaped curl_cffi session, then stream the

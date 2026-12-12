@@ -1,5 +1,12 @@
 # Görevler
 
+## Sağlayıcı araştırması onuncu tur — 12 Aralık 2026
+
+- [x] **streamabledl.com (Streamable)** — `POST /api/streamable`, gövde düz JSON string (video kodu); yanıt `result.files` içinde imzalı `cdn-cf-*.streamable.com` MP4'leri. Tam boy `mp4` tercih edilir, `mp4-mobile` yalnızca yedek. Doğrudan resmî API sonrası, yt-dlp öncesi. Canlı doğrulandı (82,6 MB MP4, `ftypisom`).
+- [x] **SnapAny (çok platformlu) elendi** — `api.snapany.com/v1/extract/post` HMAC-SHA256 imzası (`G-Footer` = HMAC(link+locale+timestamp), anahtar site JS'inde) ile anahtarsız çalışıyor ve Weibo/Douyin için medya döndürüyor; ancak birkaç istekten sonra `401 free_limit_exceeded` ("reached your free usage limit. Log in to get more"). Giriş duvarlı kotalı SaaS olduğu için bağlanmadı.
+- [x] **Cobalt topluluk örnekleri** — `api.cobalt.tools` JWT istiyor (`error.api.auth.jwt.missing`), `cobalt.canine.tools` yalnızca statik ön yüz (POST 405), `cobalt.aeong.one` Cloudflare 520. Kendi barındırılan kurulum kararı değişmedi.
+- [x] **Spotify Music arama yedeği kapandı** — CLI'de de `ytsearchmusic:`/`ytmsearch:` önekleri yok (`Unsupported url scheme`); `music.youtube.com/search` sayfası giriş döndürüyor ama süreler `None`. Düz `ytsearch` süre veriyor ve zaten kullanılıyor; görev sürüm değişene kadar kapalı.
+
 ## Sağlayıcı araştırması dokuzuncu tur — 12 Aralık 2026
 
 - [x] **Yeni rota eklenmedi — doygunluk doğrulandı** — alan adı yoklaması, ctweb ürün listesi ve GitHub taraması aynı sonuca vardı: bakımlı, anahtarsız, barındırılan yeni hizmet kalmadı.

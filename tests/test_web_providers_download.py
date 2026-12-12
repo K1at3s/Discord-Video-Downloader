@@ -1071,3 +1071,77 @@ class Round7ProviderTests(unittest.IsolatedAsyncioTestCase):
         with patch("media_bot.web_providers.shared_client", return_value=client):
             count, err = await download_web("ctweb", link, tmp, 1000)
         self.assertEqual((count, err), (0, "no form token"))
+
+
+class Round10ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _tmp(self):
+        import shutil
+        import tempfile
+
+        d = Path(tempfile.mkdtemp(prefix="wp10-"))
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        return d
+
+    def test_streamabledl_parser_prefers_full_mp4(self):
+        from media_bot.web_providers import _streamabledl_urls
+
+        full = "https://cdn-cf-east.streamable.com/video/mp4/o6xqa3.mp4?Expires=1"
+        mobile = "https://cdn-cf-east.streamable.com/video/mp4-mobile/o6xqa3.mp4?Expires=2"
+        payload = {"success": True, "result": {"files": [
+            {"type": "mp4", "url": full},
+            {"type": "mp4-mobile", "url": mobile},
+        ]}}
+        self.assertEqual(_streamabledl_urls(payload), [(full, "video")])
+        # Mobile cut is only used when no full-size file is listed.
+        self.assertEqual(_streamabledl_urls({"success": True, "result": {"files": [
+            {"type": "mp4-mobile", "url": mobile},
+        ]}}), [(mobile, "video")])
+        self.assertEqual(_streamabledl_urls({"success": False}), [])
+        self.assertEqual(_streamabledl_urls({"result": {"files": []}}), [])
+        self.assertEqual(_streamabledl_urls({"success": True, "result": {"files": [
+            {"type": "mp4", "url": "http://insecure.example/v.mp4"},
+            "garbage",
+        ]}}), [])
+
+    async def test_streamabledl_flow_and_rejections(self):
+        tmp = self._tmp()
+        link = PostLink("streamable", "https://streamable.com/o6xqa3", "o6xqa3")
+        video = "https://cdn-cf-east.streamable.com/video/mp4/o6xqa3.mp4?Expires=1"
+        body = {"success": True, "result": {"files": [{"type": "mp4", "url": video}]}}
+        client = FakeClient(post=lambda *a, **k: FakeResponse(json_data=body))
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+            count, err = await download_web("streamabledl", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(streamed, [video])
+        method, url, kwargs = client.requests[0]
+        self.assertEqual(method, "POST")
+        self.assertTrue(url.endswith("/api/streamable"))
+        self.assertEqual(kwargs["content"], '"o6xqa3"')
+        self.assertEqual(kwargs["headers"]["Content-Type"], "application/json")
+
+        # Composite /s/<user>/<code> links are not single video codes.
+        awkward = PostLink("streamable", "https://streamable.com/s/user/code", "s/user/code")
+        with patch("media_bot.web_providers.shared_client", return_value=FakeClient()):
+            count, err = await download_web("streamabledl", awkward, tmp, 1000)
+        self.assertEqual((count, err), (0, "unsupported Streamable URL"))
+
+        # Unknown videos come back as success=false.
+        client = FakeClient(post=lambda *a, **k: FakeResponse(json_data={"success": False}))
+        with patch("media_bot.web_providers.shared_client", return_value=client):
+            count, err = await download_web("streamabledl", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "no usable media"))
+
+        # Untrusted hosts from the API are rejected before streaming.
+        evil = {"success": True, "result": {"files": [{"type": "mp4", "url": "https://evil.example/v.mp4"}]}}
+        client = FakeClient(post=lambda *a, **k: FakeResponse(json_data=evil))
+        with patch("media_bot.web_providers.shared_client", return_value=client):
+            count, err = await download_web("streamabledl", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "untrusted media host"))
