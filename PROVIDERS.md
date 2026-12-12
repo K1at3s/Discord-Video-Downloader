@@ -147,6 +147,18 @@ Bu tur yeni rota eklenmedi. En ince platformlar (Weibo, Streamable, Douyin) ve e
 - **Kütüphane alternatifleri:** GitHub'daki `videodl`/`f2` gibi çok platformlu indirici kütüphaneleri, yt-dlp/gallery-dl kapsamıyla örtüştüğü ve ağır bağımlılık getireceği için bağlanmadı.
 - **Douyin paylaşım bağlantıları:** `v.douyin.com` biçimi bağlantılar ayrıştırıcı katmanda zaten kabul ediliyor; web rotaları adresi sunucu tarafında çözüyor.
 
+## Aralık 2026 dokuzuncu tur (12 Aralık 2026)
+
+Bu tur da yeni rota eklenmedi; ancak bu kez farklı keşif yöntemleriyle (doğrudan alan adı yoklaması, hizmet dizinleri, GitHub depo araması) barındırılan anahtarsız sağlayıcı uzayının doygunluğa ulaştığı doğrulandı.
+
+- **spotify-downloader.com / spotifydownloader.com (Spotify):** Bozuk TLS sertifikası ve "Redirecting..." yönlendirme sayfaları döndürüyor; bağımsız indirme akışı yok.
+- **ssyoutube.com (YouTube):** JS uygulaması; paketinde açık bir dönüştürücü/API ucu bulunmuyor (obfuscate akış). YouTube zinciri (Cobalt → GenDownload → Convert1s → yt-dlp) zaten dört halkalı olduğu için derinleştirilmedi.
+- **easydown.org (çok platformlu):** Ücretli REST API; ücretsiz/anahtarsız tercihine aykırı olduğu için elendi.
+- **fdown.isuru.eu.org (Facebook):** Kişisel bir fdown ailesi örneği; Facebook kapsama (7 rota) zaten yeterli.
+- **GitHub taraması:** "weibo/streamable/spotify downloader api" sorgularında bakımlı ve anahtar gerektirmeyen barındırılan bir hizmet bulunamadı; çıkanlar yalnızca indirici kütüphaneleri ya da Spotify API kimlik bilgisi isteyen projeler.
+
+Güncel rota sayıları (Cobalt hariç taban sayılar): Instagram 11, TikTok 9, X 9, Facebook 7, Threads 6, Reddit 6, Douyin 4, Weibo 3, Streamable 2; Bluesky resmî API akışıyla, Spotify YouTube eşleşmesiyle sürüyor. Dokuz tur sonunda her platform için ücretsiz/barındırılan adaylar tüketildi; kalan tek ertelenmiş iş Spotify Music arama yedeği ve o da kurulu yt-dlp sürümündeki önek eksikliğine bağlı.
+
 ## YouTube seçimi
 
 [Discord Components V2](https://discord.com/developers/docs/components/overview) düğmeleri Python tarafında [discord.py `LayoutView`](https://discordpy.readthedocs.io/en/stable/interactions/api.html#discord.ui.LayoutView) ile kuruldu. MP3, 360p, 720p ve 1080p seçenekleri bağlantıyı paylaşana gösterilir.
