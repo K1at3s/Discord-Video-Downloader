@@ -200,7 +200,7 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     elif platform == "threads":
         providers = ("threadsdl", "threadster", "ctweb", "threads-page", "yt-dlp", "vette")
     elif platform == "douyin":
-        providers = ("direct", "tikdownloader", "savetik", "yt-dlp")
+        providers = ("direct", "snapdouyin", "tikdownloader", "savetik", "yt-dlp")
     elif platform == "weibo":
         providers = ("direct", "gallery-dl", "yt-dlp")
     elif platform == "streamable":
@@ -273,7 +273,7 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
             return (0 if count else 1), error
         except TimeoutError:
             return -1, "zaman aşımı"
-    if name == "redditdownloader":
+    if name in {"redditdownloader", "snapdouyin"}:
         try:
             count, error = await asyncio.wait_for(download_web(name, link, target, max_bytes, cookie_file), timeout=120)
             return (0 if count else 1), error

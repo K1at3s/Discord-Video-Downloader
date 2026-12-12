@@ -51,7 +51,7 @@ class ProviderOrderTests(unittest.TestCase):
         # TikTokIO's endpoint now redirects to its homepage (301), so the
         # dormant client stays out of the live rotation.
         self.assertNotIn("tiktokio", provider_order("tiktok"))
-        self.assertEqual(provider_order("douyin"), ("direct", "tikdownloader", "savetik", "yt-dlp"))
+        self.assertEqual(provider_order("douyin"), ("direct", "snapdouyin", "tikdownloader", "savetik", "yt-dlp"))
         self.assertIn("getfvid", provider_order("facebook"))
         self.assertEqual(provider_order("weibo"), ("direct", "gallery-dl", "yt-dlp"))
         self.assertEqual(provider_order("streamable", cobalt_enabled=True),
