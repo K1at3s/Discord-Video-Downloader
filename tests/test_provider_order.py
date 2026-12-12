@@ -23,7 +23,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertFalse(looks_private("zaman aşımı"))
 
     def test_provider_routes(self):
-        expected = {"instagram": 11, "facebook": 6, "reddit": 5, "x": 9, "tiktok": 9}
+        expected = {"instagram": 11, "facebook": 7, "reddit": 6, "x": 9, "tiktok": 9}
         for platform, base_count in expected.items():
             with self.subTest(platform=platform):
                 self.assertEqual(len(provider_order(platform)), base_count)
@@ -33,7 +33,7 @@ class ProviderOrderTests(unittest.TestCase):
                     self.assertEqual(provider_order(platform)[0], "direct")
                 if platform in {"instagram", "facebook", "tiktok", "x"}:
                     self.assertIn("gendownload", provider_order(platform))
-        self.assertEqual(provider_order("reddit")[:2], ("rapidsave", "vette"))
+        self.assertEqual(provider_order("reddit")[:2], ("rapidsave", "redditdownloader"))
         self.assertEqual(provider_order("reddit")[-1], "direct")
 
     def test_added_platforms_have_real_routes(self):
@@ -51,7 +51,8 @@ class ProviderOrderTests(unittest.TestCase):
         # TikTokIO's endpoint now redirects to its homepage (301), so the
         # dormant client stays out of the live rotation.
         self.assertNotIn("tiktokio", provider_order("tiktok"))
-        self.assertEqual(provider_order("douyin"), ("yt-dlp", "direct"))
+        self.assertEqual(provider_order("douyin"), ("direct", "tikdownloader", "savetik", "yt-dlp"))
+        self.assertIn("getfvid", provider_order("facebook"))
         self.assertEqual(provider_order("weibo"), ("direct", "gallery-dl", "yt-dlp"))
         self.assertEqual(provider_order("streamable", cobalt_enabled=True),
                          ("direct", "cobalt", "yt-dlp"))

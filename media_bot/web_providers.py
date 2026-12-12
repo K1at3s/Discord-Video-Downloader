@@ -42,6 +42,8 @@ SNAPSAVE_BASE = "https://snapsave.app"
 TWELOAD_BASE = "https://tweeload.com"
 TIKDOWNLOADER_BASE = "https://tikdownloader.io"
 SAVETIK_BASE = "https://savetik.co"
+GETVID_BASE = "https://getfvid.com"
+REDDITDOWNLOADER_BASE = "https://redditdownloader.com"
 
 try:  # Optional at import time so a missing wheel cannot break the bot.
     from curl_cffi import requests as _curl_requests
@@ -514,6 +516,61 @@ def _tiktok_ajax_urls(markup: str, source: str) -> list[tuple[str, str]]:
     return photos
 
 
+def _getfvid_urls(markup: str) -> list[tuple[str, str]]:
+    """GetVid result page: one ``btn-download`` anchor per quality (HD/SD)
+    pointing at Facebook CDN MP4s; keep the HD one."""
+    parser = _MediaHTML()
+    parser.feed(markup)
+    ranked: list[tuple[int, str]] = []
+    for item in parser.anchors:
+        if "btn-download" not in item["classes"]:
+            continue
+        url = str(item["href"])
+        if not allowed_media_url(url, "getfvid") or url in [entry[1] for entry in ranked]:
+            continue
+        rank = 2 if "hd" in str(item["text"]).lower() else 1
+        ranked.append((rank, url))
+    if not ranked:
+        return []
+    return [(max(ranked, key=lambda entry: entry[0])[1], "video")]
+
+
+def _redditdownloader_urls(markup: str) -> list[tuple[str, str]]:
+    """Result anchors point at the site's own ``/download?url=`` endpoint,
+    which wraps an acxcdn stream link whose JWT payload is the original
+    Reddit URL. For videos that original is an HLS playlist, so the acxcdn
+    link (which serves the merged MP4) is used as-is; still images unwrap
+    straight to redd.it."""
+    parser = _MediaHTML()
+    parser.feed(markup)
+    videos: list[tuple[int, str]] = []
+    photos: list[tuple[str, str]] = []
+    for item in parser.anchors:
+        href = str(item["href"])
+        inner = parse_qs(urlsplit(href).query).get("url", [""])[0]
+        if not inner or (urlsplit(href).hostname or "").lower() != "redditdownloader.com":
+            continue
+        label = str(item["text"]).lower()
+        original = _snapsave_original(inner)
+        if "image" in label or "photo" in label:
+            chosen = original if original and allowed_media_url(original, "redditdownloader") else inner
+            kind = "photo"
+        else:
+            chosen = inner
+            kind = "video"
+        if not allowed_media_url(chosen, "redditdownloader"):
+            continue
+        if kind == "video":
+            rank = 2 if "mp4" in label and "audio" in label else 1
+            if chosen not in [entry[1] for entry in videos]:
+                videos.append((rank, chosen))
+        elif (chosen, kind) not in photos:
+            photos.append((chosen, kind))
+    if videos:
+        return [(max(videos, key=lambda entry: entry[0])[1], "video")]
+    return photos[:MAX_MEDIA_ITEMS]
+
+
 def _curl_session():
     if _curl_requests is None:
         raise ValueError("curl_cffi unavailable")
@@ -946,7 +1003,41 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 response.raise_for_status()
                 urls = _tweeload_urls(response.text)
                 source = "tweeload"
-            elif name in {"tikdownloader", "savetik"} and link.platform == "tiktok":
+            elif name == "getfvid" and link.platform == "facebook":
+                if not any(segment in urlsplit(link.url).path
+                           for segment in ("/videos/", "/watch/", "/reel/")):
+                    return 0, "video links only"
+                home = await client.get(GETVID_BASE + "/", follow_redirects=True)
+                home.raise_for_status()
+                token = re.search(r'name="_token" value="([^"]+)"', home.text)
+                if not token:
+                    return 0, "no form token"
+                response = await client.post(GETVID_BASE + "/downloader",
+                    data={"_token": token.group(1), "url": link.url.split("?")[0]},
+                    headers={"Origin": GETVID_BASE, "Referer": GETVID_BASE + "/",
+                             "Content-Type": "application/x-www-form-urlencoded"},
+                    follow_redirects=True)
+                response.raise_for_status()
+                urls = _getfvid_urls(response.text)
+                source = "getfvid"
+            elif name == "redditdownloader" and link.platform == "reddit":
+                # This form fetches the post server-side before answering, which
+                # can take longer than the shared web client's read timeout.
+                slow = httpx.Timeout(60, connect=10)
+                home = await client.get(REDDITDOWNLOADER_BASE + "/", follow_redirects=True, timeout=slow)
+                home.raise_for_status()
+                token = re.search(r'name="csrf_token" value="([^"]+)"', home.text)
+                if not token:
+                    return 0, "no form token"
+                response = await client.post(REDDITDOWNLOADER_BASE + "/",
+                    data={"csrf_token": token.group(1), "url": link.url.split("?")[0]},
+                    headers={"Referer": REDDITDOWNLOADER_BASE + "/",
+                             "Content-Type": "application/x-www-form-urlencoded"},
+                    follow_redirects=True, timeout=slow)
+                response.raise_for_status()
+                urls = _redditdownloader_urls(response.text)
+                source = "redditdownloader"
+            elif name in {"tikdownloader", "savetik"} and link.platform in {"tiktok", "douyin"}:
                 # Both hosts sit behind Cloudflare; resolve the result markup
                 # with a browser-shaped curl_cffi session, then stream the
                 # unwrapped CDN files with the shared httpx client below.

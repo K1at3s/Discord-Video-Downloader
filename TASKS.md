@@ -1,5 +1,13 @@
 # Görevler
 
+## Sağlayıcı araştırması altıncı tur — 12 Aralık 2026
+
+- [x] **TikDownloader + Savetik (Douyin)** — beşinci tur rotaları Douyin'de de `ok` dönüyor; snapcdn JWT'leri `zjcdn.com` adresine çözülüp filigransız MP4 iniyor. SSR sonrası, yt-dlp öncesi. Canlı doğrulandı (6,3 MB MP4). SSSTik'in Douyin ucu boş döndüğü için kullanılmadı.
+- [x] **GetVid (Facebook)** — `_token` + `/downloader` formu; HD `btn-download` bağlantısı fbcdn MP4. SnapSave sonrası. Canlı doğrulandı (4,8 MB MP4).
+- [x] **redditdownloader (Reddit)** — `csrf_token` formu; sonuçtaki acxcdn akışı birleştirilmiş MP4 veriyor (asıl adres HLS olduğu için unwrap edilmez), fotoğraflar redd.it adresine çözülür. RapidSave sonrası; 60 sn istek / 120 sn toplam zaman aşımı. Canlı doğrulandı (13,0 MB MP4).
+- [x] **Ölü adaylar elendi** — fdown.net (403 + captcha token), fbdown.net/fdown.id (DNS yok), bağımsız Threads hizmeti bulunamadı. Ayrıntılar `PROVIDERS.md` altıncı tur bölümünde.
+- [ ] **Spotify Music arama yedeği** — `ytmsearch:` öneki kurulu yt-dlp'de yok; Music URL sonuçlarında süre eksik. Daha iyi bir eşleştirme tasarımı gerek; ertelendi.
+
 ## Sağlayıcı araştırması beşinci tur — 12 Aralık 2026
 
 - [x] **TweeLoad (X)** — oturum çerezli `/en/download` akışı; acxcdn vekil JWT'si çözülüp doğrudan twimg adresinden indirilir. Video + fotoğraf + karusel. SaveTWT sonrası. Canlı doğrulandı (293 KB MP4; 7/7 JPEG karusel).

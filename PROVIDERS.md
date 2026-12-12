@@ -102,6 +102,22 @@ Bu turda elenen adaylar (canlı yoklama sonuçları):
 - **SoundLoaders (Spotify):** Spotimate ile aynı `spotimate.app` akışının kopyası; bölüm bağlantılarında daha önce `error_url` görülmüştü. Spotify akışı YouTube eşleşmesi üzerinden cookie'siz sürüyor.
 - **ytmp3 / ytmp3gg (YouTube):** İkisi de birincil olarak zaten bağlı olan Convert1s hub'ını kullanıyor; yeni bağımsız rota değiller.
 
+## Aralık 2026 altıncı tur (12 Aralık 2026)
+
+Beşinci turda TikTok için bağlanan iki rota, Douyin bağlantılarında da çalışıyor; bu kez en ince platform Douyin güçlendirildi. Facebook ve Reddit için de birer yeni rota eklendi.
+
+| Yeni rota | Platform | Nasıl çalışır | Canlı doğrulama |
+| --- | --- | --- | --- |
+| `tikdownloader` + `savetik` | Douyin | Beşinci turdaki aynı curl_cffi akışları Douyin video bağlantılarında da JSON `ok` döndürüyor; düğmelerdeki `snapcdn.app` JWT'leri çözülünce asıl Douyin CDN adresi (`zjcdn.com`) geliyor ve filigransız MP4 doğrudan iniyor. Sıra: SSR doğrudan yolundan hemen sonra, yt-dlp'den önce. SSSTik'in Douyin ucu medya döndürmediği için kullanılmadı. | Gerçek Douyin videosu indirildi (6,3 MB MP4) |
+| `getfvid` | Facebook | Ana sayfadaki `_token` ile `/downloader` formu gönderilir; sonuç sayfasındaki `btn-download` düğmelerinden HD olanın `fbcdn` MP4 adresi indirilir. Yalnızca video bağlantılarında. Sıra: SnapSave'den hemen sonra. | Gerçek video indirildi (4,8 MB MP4) |
+| `redditdownloader` | Reddit | `csrf_token` ile form gönderilir; sonuçtaki bağlantı sitenin `/download?url=` ucundan `acxcdn` akışına gider ve JWT yükü asıl Reddit adresini taşır. Videoda asıl adres HLS listesi olduğu için birleştirilmiş MP4'ü veren acxcdn bağlantısı aynen indirilir; fotoğraflar doğrudan `redd.it` adresine çözülür. Sunucu tarafı çözüm yavaş olabildiğinden bu rota için 60 sn istek ve 120 sn toplam zaman aşımı kullanılır. Sıra: RapidSave'den hemen sonra. Yoğunlukta zaman aşımı olabildiği için RapidSave/rakipler önce yarışır. | Gerçek video indirildi (13,0 MB MP4) |
+
+Bu turda elenen adaylar (canlı yoklama sonuçları):
+
+- **fdown.net (Facebook):** Düz istemciyle 403; sayfada `cap-token` alanı captcha bekliyor.
+- **fbdown.net / fdown.id:** DNS çözünürlüğü yok, siteler ölü.
+- **Threads ek adayları:** GitHub aramasında canlı hizmet veren bağımsız bir Threads indirici bulunamadı; mevcut threadsdl/threadster/threads-page üçlüsü sürüyor.
+
 ## YouTube seçimi
 
 [Discord Components V2](https://discord.com/developers/docs/components/overview) düğmeleri Python tarafında [discord.py `LayoutView`](https://discordpy.readthedocs.io/en/stable/interactions/api.html#discord.ui.LayoutView) ile kuruldu. MP3, 360p, 720p ve 1080p seçenekleri bağlantıyı paylaşana gösterilir.

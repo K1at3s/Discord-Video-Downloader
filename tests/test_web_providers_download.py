@@ -884,3 +884,127 @@ class Round5ProviderTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.web_providers._tikdownloader_markup", side_effect=ValueError("no form token")):
             count, err = await download_web("tikdownloader", link, tmp, 1000)
         self.assertEqual((count, err), (0, "no form token"))
+
+
+class Round6ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _tmp(self):
+        import shutil
+        import tempfile
+
+        d = Path(tempfile.mkdtemp(prefix="wp6-"))
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        return d
+
+    def test_getfvid_parser_prefers_hd(self):
+        from media_bot.web_providers import _getfvid_urls
+
+        markup = (
+            '<a class="btn btn-download" href="https://video.xx.fbcdn.net/sd.mp4">Download Quality SD</a>'
+            '<a class="btn btn-download" href="https://video.xx.fbcdn.net/hd.mp4">Download Quality HD</a>'
+            '<a class="btn btn-download" href="https://evil.example/x.mp4">HD</a>'
+        )
+        self.assertEqual(_getfvid_urls(markup),
+                         [("https://video.xx.fbcdn.net/hd.mp4", "video")])
+        self.assertEqual(_getfvid_urls("<html/>"), [])
+
+    async def test_getfvid_flow(self):
+        tmp = self._tmp()
+        link = PostLink("facebook", "https://www.facebook.com/cnn/videos/10155529876156509/", "x")
+        home = '<input type="hidden" name="_token" value="tok7">'
+        result = ('<a class="btn btn-download" href="https://video.xx.fbcdn.net/hd.mp4">'
+                  "Download Quality HD</a>")
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text=home),
+                            post=lambda *a, **k: FakeResponse(text=result))
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+            count, err = await download_web("getfvid", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(streamed, ["https://video.xx.fbcdn.net/hd.mp4"])
+        self.assertEqual(client.requests[1][2]["data"]["_token"], "tok7")
+
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text="<html/>"))
+        with patch("media_bot.web_providers.shared_client", return_value=client):
+            count, err = await download_web("getfvid", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "no form token"))
+
+        photo = PostLink("facebook", "https://www.facebook.com/photo/?fbid=1", "1")
+        with patch("media_bot.web_providers.shared_client", return_value=FakeClient()):
+            count, err = await download_web("getfvid", photo, tmp, 1000)
+        self.assertEqual((count, err), (0, "video links only"))
+
+    async def test_curl_ajax_douyin_flows(self):
+        tmp = self._tmp()
+        link = PostLink("douyin", "https://www.douyin.com/video/6961737553342991651", "6961737553342991651")
+        proxied = f"https://dl.snapcdn.app/get?token={_jwt('https://v3-dy-o.zjcdn.com/v.mp4')}"
+        markup = f'<a class="tik-button-dl button dl-success" href="{proxied}">Download MP4 [1]</a>'
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        for name, resolver in (("tikdownloader", "_tikdownloader_markup"), ("savetik", "_savetik_markup")):
+            streamed.clear()
+            with patch("media_bot.web_providers.shared_client", return_value=FakeClient()), \
+                 patch(f"media_bot.web_providers.{resolver}", return_value=markup), \
+                 patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+                count, err = await download_web(name, link, tmp, 1000)
+            self.assertEqual((count, err), (1, ""), name)
+            self.assertEqual(streamed, ["https://v3-dy-o.zjcdn.com/v.mp4"], name)
+
+    def test_redditdownloader_parser_keeps_acxcdn_for_video(self):
+        from urllib.parse import quote
+
+        from media_bot.web_providers import _redditdownloader_urls
+
+        video_inner = f"https://downloads.acxcdn.com/stream/viddit?token={_jwt('https://v.redd.it/abc/HLSPlaylist.m3u8')}"
+        video_href = f"https://redditdownloader.com/download?url={quote(video_inner, safe='')}"
+        image_inner = f"https://downloads.acxcdn.com/stream/viddit?token={_jwt('https://i.redd.it/pic.jpg')}"
+        image_href = f"https://redditdownloader.com/download?url={quote(image_inner, safe='')}"
+        markup = (
+            f'<a href="{video_href}">Download video (MP4 with Audio)</a>'
+            f'<a href="{image_href}">Download image</a>'
+        )
+        # The video original is an HLS playlist, so the acxcdn MP4 stream wins.
+        self.assertEqual(_redditdownloader_urls(markup), [(video_inner, "video")])
+        image_only = f'<a href="{image_href}">Download image</a>'
+        self.assertEqual(_redditdownloader_urls(image_only),
+                         [("https://i.redd.it/pic.jpg", "photo")])
+        self.assertEqual(_redditdownloader_urls("<html/>"), [])
+
+    async def test_redditdownloader_flow(self):
+        tmp = self._tmp()
+        link = PostLink("reddit", "https://www.reddit.com/r/videos/comments/abc123/title/", "abc123")
+        home = '<input type="hidden" name="csrf_token" value="tok9">'
+        inner = f"https://downloads.acxcdn.com/stream/viddit?token={_jwt('https://v.redd.it/abc/HLSPlaylist.m3u8')}"
+        from urllib.parse import quote
+
+        result = f'<a href="https://redditdownloader.com/download?url={quote(inner, safe="")}">Download video (MP4 with Audio)</a>'
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text=home),
+                            post=lambda *a, **k: FakeResponse(text=result))
+        streamed: list[str] = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b"x")
+            return True
+
+        with patch("media_bot.web_providers.shared_client", return_value=client), \
+             patch("media_bot.web_providers._stream", AsyncMock(side_effect=stream)):
+            count, err = await download_web("redditdownloader", link, tmp, 1000)
+        self.assertEqual((count, err), (1, ""))
+        self.assertEqual(streamed, [inner])
+        self.assertEqual(client.requests[1][2]["data"]["csrf_token"], "tok9")
+
+        client = FakeClient(get=lambda *a, **k: FakeResponse(text="<html/>"))
+        with patch("media_bot.web_providers.shared_client", return_value=client):
+            count, err = await download_web("redditdownloader", link, tmp, 1000)
+        self.assertEqual((count, err), (0, "no form token"))
