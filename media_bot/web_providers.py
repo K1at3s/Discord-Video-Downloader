@@ -39,6 +39,14 @@ THREADSTER_BASE = "https://threadster.app"
 TVD_BASE = "https://twittervideodownloader.com"
 SAVETWT_BASE = "https://savetwt.com"
 SNAPSAVE_BASE = "https://snapsave.app"
+TWELOAD_BASE = "https://tweeload.com"
+TIKDOWNLOADER_BASE = "https://tikdownloader.io"
+SAVETIK_BASE = "https://savetik.co"
+
+try:  # Optional at import time so a missing wheel cannot break the bot.
+    from curl_cffi import requests as _curl_requests
+except ImportError:  # pragma: no cover - exercised only without the dependency
+    _curl_requests = None
 
 
 class _MediaHTML(HTMLParser):
@@ -445,6 +453,115 @@ def _snapsave_urls(markup: str, platform: str = "facebook") -> list[tuple[str, s
     return found
 
 
+def _tweeload_urls(markup: str) -> list[tuple[str, str]]:
+    """TweeLoad result rows link through an acxcdn proxy whose JWT payload
+    carries the original twimg URL; unwrap it like Threadster's links."""
+    parser = _MediaHTML()
+    parser.feed(markup)
+    found: list[tuple[str, str]] = []
+    for item in parser.anchors:
+        if "download__item__info__actions__button" not in item["classes"]:
+            continue
+        url = str(item["href"])
+        kind = "photo" if "/image" in urlsplit(url).path else "video"
+        original = _snapsave_original(url)
+        chosen = original if original and allowed_media_url(original, "tweeload") else url
+        if not allowed_media_url(chosen, "tweeload") or (chosen, kind) in found:
+            continue
+        found.append((chosen, kind))
+        if len(found) == MAX_MEDIA_ITEMS:
+            break
+    return found
+
+
+def _tiktok_ajax_urls(markup: str, source: str) -> list[tuple[str, str]]:
+    """TikDownloader/Savetik share one InDown-style backend: ``tik-button-dl``
+    anchors per quality (HD, MP4 [1]/[2], MP3). The snapcdn proxy links carry
+    the original TikTok CDN URL in a JWT; unwrap and keep the best video, or
+    the photo list for slideshow posts."""
+    parser = _MediaHTML()
+    parser.feed(markup)
+    videos: list[tuple[int, str]] = []
+    for item in parser.anchors:
+        if "tik-button-dl" not in item["classes"]:
+            continue
+        label = str(item["text"]).lower()
+        if "mp3" in label or "audio" in label:
+            continue
+        url = str(item["href"])
+        original = _snapsave_original(url)
+        chosen = original if original and allowed_media_url(original, source) else url
+        if not allowed_media_url(chosen, source) or chosen in [entry[1] for entry in videos]:
+            continue
+        if "hd" in label:
+            rank = 3
+        elif "[2]" in label:
+            rank = 1
+        else:
+            rank = 2
+        videos.append((rank, chosen))
+    if videos:
+        return [(max(videos, key=lambda entry: entry[0])[1], "video")]
+    photos: list[tuple[str, str]] = []
+    for item in parser.images:
+        if not {"image-item", "photo-item"} & item["classes"]:
+            continue
+        url = str(item["src"])
+        if allowed_media_url(url, source) and (url, "photo") not in photos:
+            photos.append((url, "photo"))
+        if len(photos) == MAX_MEDIA_ITEMS:
+            break
+    return photos
+
+
+def _curl_session():
+    if _curl_requests is None:
+        raise ValueError("curl_cffi unavailable")
+    return _curl_requests.Session(impersonate="chrome120")
+
+
+def _tikdownloader_markup(url: str) -> str:
+    """Cloudflare rejects plain TLS fingerprints on this host, so the tokenless
+    ajaxSearch POST goes through a curl_cffi (browser-shaped) session."""
+    headers = {"User-Agent": AGENT, "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+               "X-Requested-With": "XMLHttpRequest", "Origin": TIKDOWNLOADER_BASE,
+               "Referer": TIKDOWNLOADER_BASE + "/id"}
+    with _curl_session() as session:
+        response = session.post(TIKDOWNLOADER_BASE + "/api/ajaxSearch",
+                                data={"q": url, "vt": "id"}, headers=headers, timeout=20)
+    if response.status_code >= 400:
+        raise ValueError(f"tikdownloader HTTP {response.status_code}")
+    payload = response.json()
+    if not isinstance(payload, dict) or payload.get("status") != "ok":
+        message = str(payload.get("msg") or payload.get("message") or "") if isinstance(payload, dict) else ""
+        raise ValueError(message[:200] or "no usable media")
+    return str(payload.get("data") or "")
+
+
+def _savetik_markup(url: str) -> str:
+    headers = {"User-Agent": AGENT, "X-Requested-With": "XMLHttpRequest",
+               "Origin": SAVETIK_BASE, "Referer": SAVETIK_BASE + "/"}
+    with _curl_session() as session:
+        home = session.get(SAVETIK_BASE + "/", headers={"User-Agent": AGENT}, timeout=20)
+        if home.status_code >= 400:
+            raise ValueError(f"savetik HTTP {home.status_code}")
+        exp = re.search(r"k_exp\s*=\s*['\"]([^'\"]+)['\"]", home.text or "")
+        tok = re.search(r"k_token\s*=\s*['\"]([^'\"]+)['\"]", home.text or "")
+        if not exp or not tok:
+            raise ValueError("no form token")
+        response = session.post(SAVETIK_BASE + "/api/ajaxSearch",
+                                data={"q": url, "vt": "tiktok", "t": "media", "lang": "en", "v": "v2",
+                                      "k_exp": exp.group(1), "k_token": tok.group(1)},
+                                headers=headers, timeout=20)
+    if response.status_code >= 400:
+        raise ValueError(f"savetik HTTP {response.status_code}")
+    payload = response.json()
+    if not isinstance(payload, dict) or payload.get("status") != "ok":
+        message = str(payload.get("msg") or payload.get("message") or "") if isinstance(payload, dict) else ""
+        raise ValueError(message[:200] or "no usable media")
+    return str(payload.get("data") or "")
+
+
 def _js_int(value: object) -> int:
     if isinstance(value, bool):
         raise ValueError("invalid SnapTik challenge value")
@@ -819,6 +936,28 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                         and any(kind == "video" for _, kind in urls):
                     urls = [(url, kind) for url, kind in urls if kind == "video"]
                 source = "snapsave"
+            elif name == "tweeload" and link.platform == "x":
+                await client.get(TWELOAD_BASE + "/en", headers={"Referer": TWELOAD_BASE + "/"},
+                                   follow_redirects=True)
+                response = await client.post(TWELOAD_BASE + "/en/download",
+                    data={"url": link.url.split("?")[0]},
+                    headers={"Content-Type": "application/x-www-form-urlencoded",
+                             "Referer": TWELOAD_BASE + "/"}, follow_redirects=True)
+                response.raise_for_status()
+                urls = _tweeload_urls(response.text)
+                source = "tweeload"
+            elif name in {"tikdownloader", "savetik"} and link.platform == "tiktok":
+                # Both hosts sit behind Cloudflare; resolve the result markup
+                # with a browser-shaped curl_cffi session, then stream the
+                # unwrapped CDN files with the shared httpx client below.
+                resolver = _tikdownloader_markup if name == "tikdownloader" else _savetik_markup
+                try:
+                    markup = await asyncio.to_thread(resolver, link.url.split("?")[0])
+                except Exception as exc:  # curl_cffi has its own error hierarchy
+                    LOG.info("Web provider %s failed for %s: %s", name, link.platform, exc)
+                    return 0, str(exc)[:200]
+                urls = _tiktok_ajax_urls(markup, name)
+                source = name
             else:
                 return 0, "unsupported platform"
             if not urls:
