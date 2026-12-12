@@ -48,6 +48,7 @@ CTWEB_BASE = "https://threads-video-downloader.com"
 CTWEB_API = "https://api.ctweb.in/primium/threads-downloader/api.php"
 STREAMABLEDL_BASE = "https://streamabledl.com"
 SNAPDOUYIN_BASE = "https://snapdouyin.com"
+WEIBOVIDEO_BASE = "https://weibovideo.com"
 
 try:  # Optional at import time so a missing wheel cannot break the bot.
     from curl_cffi import requests as _curl_requests
@@ -630,6 +631,49 @@ def _streamabledl_urls(payload: object) -> list[tuple[str, str]]:
     return [(chosen, "video")] if chosen else []
 
 
+def _weibovideo_urls(payload: object) -> list[tuple[str, str]]:
+    """Simple parse API: ``data.video_url`` / ``data.formats`` for video posts
+    and ``data.images`` for image posts. A few sites return the first image as
+    ``video_url`` too, so only explicit video-shaped URLs become videos."""
+    if not isinstance(payload, dict) or not payload.get("success"):
+        return []
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return []
+    video_exts = (".mp4", ".webm", ".mov", ".m4v")
+    videos: list[tuple[int, str]] = []
+    for fmt in data.get("formats") or []:
+        if not isinstance(fmt, dict):
+            continue
+        url = fmt.get("url")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            continue
+        ext = str(fmt.get("ext") or "").lower()
+        path = urlsplit(url).path.lower()
+        if ext in {"mp4", "webm", "mov", "m4v"} or path.endswith(video_exts):
+            try:
+                height = int(fmt.get("height") or 0)
+            except (TypeError, ValueError):
+                height = 0
+            videos.append((height, url))
+    for key in ("download_url", "video_url"):
+        url = data.get(key)
+        if not isinstance(url, str) or not url.startswith("https://"):
+            continue
+        path = urlsplit(url).path.lower()
+        if path.endswith(video_exts) and url not in {u for _, u in videos}:
+            videos.append((0, url))
+    if videos:
+        # Prefer the tallest explicit video format; stable tie keeps first.
+        best = max(range(len(videos)), key=lambda i: (videos[i][0], -i))
+        return [(videos[best][1], "video")]
+    photos: list[str] = []
+    for url in data.get("images") or []:
+        if isinstance(url, str) and url.startswith("https://") and url not in photos:
+            photos.append(url)
+    return [(photo, "photo") for photo in photos[:MAX_MEDIA_ITEMS]]
+
+
 def _snapdouyin_urls(payload: object) -> list[tuple[str, str]]:
     """The Laravel endpoint returns direct douyinvod MP4s (and images for
     photo posts) under ``data.downloads``; audio tracks are ignored."""
@@ -1157,6 +1201,15 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 response.raise_for_status()
                 urls = _streamabledl_urls(response.json())
                 source = "streamabledl"
+            elif name == "weibovideo" and link.platform in {"weibo", "douyin"}:
+                response = await client.get(
+                    WEIBOVIDEO_BASE + "/api/parse.php",
+                    params={"url": link.url},
+                    headers={"Accept": "application/json", "Referer": WEIBOVIDEO_BASE + "/"},
+                )
+                response.raise_for_status()
+                urls = _weibovideo_urls(response.json())
+                source = "weibovideo"
             elif name == "snapdouyin" and link.platform == "douyin":
                 # The Laravel form resolves the post server-side; give it the
                 # same generous read budget as the Reddit form.

@@ -79,6 +79,7 @@ MEDIA_HOSTS = {
     "redditdownloader": ("redditdownloader.com", "acxcdn.com", "redd.it", "redditmedia.com"),
     "streamabledl": ("streamable.com",),
     "snapdouyin": ("douyinvod.com", "douyinpic.com", "douyin.com"),
+    "weibovideo": ("weibocdn.com", "sinaimg.cn", "snssdk.com", "douyinvod.com", "douyin.com", "byteimg.com"),
     "threads": ("fbcdn.net", "cdninstagram.com", "threads.com"),
     "weibo": ("sinaimg.cn", "weibocdn.com", "weibo.com"),
     "spotify": ("scdn.co",),
@@ -108,7 +109,13 @@ async def _stream(client: httpx.AsyncClient, url: str, platform: str, output: Pa
     for _ in range(4):
         if not allowed_media_url(url, platform):
             return False
-        async with client.stream("GET", url) as response:
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
+        headers = None
+        if host.endswith("weibocdn.com") or host.endswith("sinaimg.cn"):
+            headers = {"Referer": "https://weibo.com/"}
+        elif host.endswith("douyinvod.com") or host.endswith("snssdk.com"):
+            headers = {"Referer": "https://www.douyin.com/"}
+        async with client.stream("GET", url, headers=headers) as response:
             if response.is_redirect:
                 location = response.headers.get("location")
                 if not location:
