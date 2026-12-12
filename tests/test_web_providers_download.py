@@ -1215,3 +1215,70 @@ class Round11ProviderTests(unittest.IsolatedAsyncioTestCase):
         with patch("media_bot.web_providers.shared_client", return_value=client):
             count, err = await download_web("snapdouyin", link, tmp, 1000)
         self.assertEqual((count, err), (0, "no usable media"))
+
+
+class Round13ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _tmp(self):
+        import shutil
+        import tempfile
+
+        d = Path(tempfile.mkdtemp(prefix='wp13-'))
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        return d
+
+    def test_weibovideo_parser_video_images_and_rejects(self):
+        from media_bot.web_providers import _weibovideo_urls
+
+        payload = {'success': True, 'data': {
+            'video_url': 'https://f.video.weibocdn.com/o0/a.mp4?label=mp4_720p',
+            'download_url': 'https://f.video.weibocdn.com/o0/a.mp4?label=mp4_720p',
+            'formats': [
+                {'url': 'https://f.video.weibocdn.com/o0/a.mp4?label=mp4_720p', 'ext': 'mp4', 'height': 720, 'quality': '720P'},
+                {'url': 'https://f.video.weibocdn.com/o0/a.mp4?label=mp4_1080p', 'ext': 'mp4', 'height': 1080, 'quality': '1080P'},
+            ],
+            'images': [],
+        }}
+        self.assertEqual(_weibovideo_urls(payload), [('https://f.video.weibocdn.com/o0/a.mp4?label=mp4_1080p', 'video')])
+
+        imgs = {'success': True, 'data': {
+            'video_url': 'https://scontent.cdninstagram.com/v/t51/1.jpg',
+            'images': ['https://scontent.cdninstagram.com/v/t51/1.jpg', 'https://scontent.cdninstagram.com/v/t51/2.jpg'],
+            'formats': [],
+        }}
+        self.assertEqual(_weibovideo_urls(imgs), [
+            ('https://scontent.cdninstagram.com/v/t51/1.jpg', 'photo'),
+            ('https://scontent.cdninstagram.com/v/t51/2.jpg', 'photo'),
+        ])
+        self.assertEqual(_weibovideo_urls({'success': False, 'msg': 'nope'}), [])
+        self.assertEqual(_weibovideo_urls({'success': True, 'data': {}}), [])
+
+    async def test_weibovideo_flow_and_rejection(self):
+        tmp = self._tmp()
+        link = PostLink('weibo', 'https://weibo.com/7827771738/N4xlMvjhI', 'N4xlMvjhI')
+        body = {'success': True, 'data': {
+            'video_url': 'https://f.video.weibocdn.com/o0/a.mp4?label=mp4_720p',
+            'formats': [{'url': 'https://f.video.weibocdn.com/o0/a.mp4?label=mp4_720p', 'ext': 'mp4', 'height': 720}],
+            'images': [],
+        }}
+        client = FakeClient(get=lambda *a, **k: FakeResponse(json_data=body))
+        streamed = []
+
+        async def stream(_client, url, _source, output, _max):
+            streamed.append(url)
+            output.write_bytes(b'x')
+            return True
+
+        with patch('media_bot.web_providers.shared_client', return_value=client), \
+             patch('media_bot.web_providers._stream', AsyncMock(side_effect=stream)):
+            count, err = await download_web('weibovideo', link, tmp, 1000)
+        self.assertEqual((count, err), (1, ''))
+        self.assertEqual(streamed, ['https://f.video.weibocdn.com/o0/a.mp4?label=mp4_720p'])
+        method, url, kwargs = client.requests[0]
+        self.assertEqual(method, 'GET')
+        self.assertIn('/api/parse.php', url)
+        self.assertEqual(kwargs['params']['url'], link.url)
+
+        bad = FakeClient(get=lambda *a, **k: FakeResponse(json_data={'success': False, 'msg': 'fail'}))
+        with patch('media_bot.web_providers.shared_client', return_value=bad):
+            count, err = await download_web('weibovideo', link, tmp, 1000)
+        self.assertEqual((count, err), (0, 'no usable media'))

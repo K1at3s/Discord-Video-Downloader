@@ -1,5 +1,10 @@
 # Görevler
 
+## Sağlayıcı araştırması on üçüncü tur — 12 Aralık 2026
+
+- [x] **weibovideo.com (Weibo, Douyin)** — `GET /api/parse.php?url=...` JSON döndürüyor (`data.video_url`/`formats`/`images`), anahtar/çerez/Turnstile yok. Weibo için doğrudan `f.video.weibocdn.com` MP4 (canlı 67 MB, 720p) ve Douyin için `aweme.snssdk.com` MP4 (canlı 6,28 MB) verdi. `direct` sonrası, Weibo'da gallery-dl/yt-dlp öncesi; Douyin'de snapdouyin öncesi rotaya eklendi. TikTok/X/FB/Reddit/Threads için aynı uç güvenilir sonuç vermediği için bağlanmadı.
+- [x] **Diğer adaylar (bu tur)** — viddit.red Turnstile kapılı; redditsave.com=rapidsave ailesi (mevcut); threadsdownload.net/threadsdown.com basit uç yok; bskysave.com istemci tarafı; ripsave/redv/threadsmate/skyvid ölü.
+
 ## Sağlayıcı araştırması on ikinci tur — 12 Aralık 2026
 
 - [x] **iiilab / weibo.iiilab.com (Weibo, Threads, çoklu platform) elendi** — `POST https://webapi.iiilab.com/api/web/extract` JSON `{url, site}`; `G-Timestamp` + `G-Footer = MD5(url+site+timestamp+KEY)` imzası (anahtar site JS'inde açık). Weibo için imzalı `su27.net` proxy MP4 (90,9 MB, `ftypisom`) döndü, ancak birkaç denemeden sonra `400 ShowSponsorAds` ("işlem çok sık, yarın tekrar gelin") günlük kotası tetiklendi. Girişsiz ama kota duvarlı; bot sağlayıcısı olamaz.
