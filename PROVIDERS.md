@@ -118,6 +118,24 @@ Bu turda elenen adaylar (canlı yoklama sonuçları):
 - **fbdown.net / fdown.id:** DNS çözünürlüğü yok, siteler ölü.
 - **Threads ek adayları:** GitHub aramasında canlı hizmet veren bağımsız bir Threads indirici bulunamadı; mevcut threadsdl/threadster/threads-page üçlüsü sürüyor.
 
+## Aralık 2026 yedinci tur (12 Aralık 2026)
+
+Threads için ctweb arka ucunu kullanan yeni bir rota eklendi; kalan adayların çoğu bu turda canlı yoklamayla elendi.
+
+| Yeni rota | Platform | Nasıl çalışır | Canlı doğrulama |
+| --- | --- | --- | --- |
+| `ctweb` | Threads | `threads-video-downloader.com` ana sayfasındaki `key_h`/`api_` gizli alanları ve gönderi adresi, `api.ctweb.in` üzerindeki `threads-downloader` ucuna POST edilir. Yanıt doğrudan CDN bağlantıları döner; video/fotoğraf ayrımı dosya uzantısından (etiket yoksa etiket metninden) yapılır, video ağırlıklı gönderilerde ilk video bağlantısı alınır. Sıra: Threadster'dan hemen sonra. | Fotoğraf gönderisi tam indirildi (632 KB JPEG, ~8 sn). Video ayrımı ayrıştırıcı birim testleriyle doğrulandı; bu turda canlı Threads video örneği bulunamadığı için video yolu canlı doğrulanmadı olarak not edildi. |
+
+Bu turda elenen adaylar (canlı yoklama sonuçları):
+
+- **threadsdownloader.com (Threads):** API'si artık `contact@threadsdownloader.com_for_access` yer tutucusunu ve "nolongerworks" görselini döndürüyor; hizmet bırakılmış.
+- **threadsdownloader.app (Threads):** `/action` ucu yalnızca `threads.net/t/<kod>` biçimini doğruluyor; eldeki gönderilerde `error_video` verdi ve canlı video örneğiyle doğrulanamadığı için bağlanmadı.
+- **weibodownloader.com (Weibo):** `/api/videos/parse` ucu günde 1 ücretsiz kullanım sonrası giriş istiyor (`freeQuotaExhaustedSignin`); hesap gerektirdiği için elendi.
+- **ytmp3.mobi (YouTube):** `a.ymcdn.org/api/v1/init` ucu 404 `ERR_ENDPOINT_NOT_FOUND` veriyor; sitenin güncel JS akışı obfuscate edilmiş ve attestation adımı içeriyor. Convert1s + yt-dlp zinciri zaten güçlü olduğu için esas alınmadı.
+- **fdownloader.net (Facebook):** Turnstile widget'ı var; düz akışla bağlanamadığı için elendi.
+- **streamabledownloader.com (Streamable):** Cloudflare "Just a moment" engeli; mevcut doğrudan yol + yt-dlp sürüyor.
+- **weibo-downloader.com / weibodownloader.net:** DNS çözünürlüğü yok. **snapthreads.com:** Boş sayfa dönüyor.
+
 ## YouTube seçimi
 
 [Discord Components V2](https://discord.com/developers/docs/components/overview) düğmeleri Python tarafında [discord.py `LayoutView`](https://discordpy.readthedocs.io/en/stable/interactions/api.html#discord.ui.LayoutView) ile kuruldu. MP3, 360p, 720p ve 1080p seçenekleri bağlantıyı paylaşana gösterilir.

@@ -37,7 +37,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertEqual(provider_order("reddit")[-1], "direct")
 
     def test_added_platforms_have_real_routes(self):
-        self.assertEqual(provider_order("threads"), ("threadsdl", "threadster", "threads-page", "yt-dlp", "vette"))
+        self.assertEqual(provider_order("threads"), ("threadsdl", "threadster", "ctweb", "threads-page", "yt-dlp", "vette"))
         self.assertIn("fastdl", provider_order("instagram"))
         self.assertIn("ssstik", provider_order("tiktok"))
         self.assertIn("snaptik", provider_order("tiktok"))
