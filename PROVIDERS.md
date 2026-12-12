@@ -136,6 +136,17 @@ Bu turda elenen adaylar (canlı yoklama sonuçları):
 - **streamabledownloader.com (Streamable):** Cloudflare "Just a moment" engeli; mevcut doğrudan yol + yt-dlp sürüyor.
 - **weibo-downloader.com / weibodownloader.net:** DNS çözünürlüğü yok. **snapthreads.com:** Boş sayfa dönüyor.
 
+## Aralık 2026 sekizinci tur (12 Aralık 2026)
+
+Bu tur yeni rota eklenmedi. En ince platformlar (Weibo, Streamable, Douyin) ve ertelenmiş Spotify görevi yeniden yoklandı; adayların tamamı ölü, aynı aileden ya da kota-duvarlı çıktı.
+
+- **snapweibo.com (Weibo):** `weibodownloader.com` ile birebir aynı SaaS paketi (712.430 baytlık aynı Nuxt demeti). `/api/videos/parse` ilk kullanımda görev kaydı döndürdü (sinaimg kapak görseli, 1080p bilgisi), ancak ikinci istek anında 429 kota hatası (`freeQuotaExhaustedSignin`) verdi: günde 1 ücretsiz kullanım sonrası giriş/Pro duvarı. Paketinde Turnstile token kancası da var. Sunucu kaynaklı bir botta sürdürülebilir olmadığı için bağlanmadı; Weibo'nun doğrudan yolu (ziyaretçi çereziyle) aynı CDN adreslerini kotasız çıkarıyor.
+- **ctweb.in:** Yalnızca PHP betiği satışı yapıyor (Instagram/Threads/YouTube-Trends ürünleri). `threads-video-downloader.com` bu betiğin bir kurulumu; listede Weibo/Streamable için yeni bir frontend keşfedilemedi.
+- **Streamable adayları:** `streamable-downloader.com`, `streamable-video-downloader.com`, `streamabledownloader.net` — DNS çözünürlüğü yok. Mevcut doğrudan yol resmî `api.streamable.com` ucunu kullanıyor, boşluk yok.
+- **Spotify Music arama (ertelenmiş görev güncellemesi):** Kurulu yt-dlp 2026.12.6'da `ytmsearch:` ve `ytsearchmusic:` önekleri kayıtlı değil (`NoSupportingHandlers`); kontrol sorgusu düz `ytsearch` ile çalışıyor ve süre döndürüyor. Music önekleri bu sürümde bulunmadığı için görev ertelenmiş kalıyor.
+- **Kütüphane alternatifleri:** GitHub'daki `videodl`/`f2` gibi çok platformlu indirici kütüphaneleri, yt-dlp/gallery-dl kapsamıyla örtüştüğü ve ağır bağımlılık getireceği için bağlanmadı.
+- **Douyin paylaşım bağlantıları:** `v.douyin.com` biçimi bağlantılar ayrıştırıcı katmanda zaten kabul ediliyor; web rotaları adresi sunucu tarafında çözüyor.
+
 ## YouTube seçimi
 
 [Discord Components V2](https://discord.com/developers/docs/components/overview) düğmeleri Python tarafında [discord.py `LayoutView`](https://discordpy.readthedocs.io/en/stable/interactions/api.html#discord.ui.LayoutView) ile kuruldu. MP3, 360p, 720p ve 1080p seçenekleri bağlantıyı paylaşana gösterilir.

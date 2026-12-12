@@ -1,5 +1,13 @@
 # Görevler
 
+## Sağlayıcı araştırması sekizinci tur — 12 Aralık 2026
+
+- [x] **Yeni rota eklenmedi** — kalan ince platformlar ve ertelenmiş görevler yeniden yoklandı; adaylar tükendi.
+- [x] **snapweibo.com elendi** — weibodownloader.com ile aynı SaaS; `/api/videos/parse` ilk kullanımda çalıştı, ikincisinde 429 kota (`freeQuotaExhaustedSignin`). Bot sağlayıcısı olamayacağı için bağlanmadı.
+- [x] **ctweb.in incelendi** — yalnızca betik satışı; Weibo/Streamable için yeni frontend yok.
+- [x] **Streamable adayları elendi** — alan adları DNS'siz; doğrudan yol resmî API kullanıyor.
+- [ ] **Spotify Music arama yedeği** — kurulu yt-dlp'de `ytmsearch:`/`ytsearchmusic:` önekleri yok (`NoSupportingHandlers` ile doğrulandı); düz `ytsearch` çalışıyor. Sürüm değişmedikçe ertelendi.
+
 ## Sağlayıcı araştırması yedinci tur — 12 Aralık 2026
 
 - [x] **ctweb (Threads)** — `threads-video-downloader.com` ana sayfasındaki `key_h`/`api_` alanları + `postUrl` ile `api.ctweb.in` ucuna POST; doğrudan CDN bağlantıları uzantıya göre sınıflandırılır. Threadster sonrası. Fotoğraf canlı doğrulandı (632 KB JPEG); video ayrımı birim testleriyle doğrulandı, canlı video örneği bulunamadı.
