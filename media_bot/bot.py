@@ -18,7 +18,7 @@ from .captions import _clean, display_chunks, fetch_caption  # noqa: F401
 from .card_cache import CARD_CACHE
 from .circuit_breaker import BREAKERS
 from .cookiefile import cookie_report, cookie_warning
-from .cooldowns import Cooldowns
+from .cooldowns import BurstLimiter, Cooldowns
 from .direct_providers import x_media_urls  # noqa: F401
 from .disk import disk_status, free_mb, min_free_mb
 from .download import DownloadError, download_media  # noqa: F401
@@ -141,6 +141,12 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         except ValueError:
             cooldown = 2.0
         self.command_cooldowns = Cooldowns(max(0.0, min(cooldown, 60.0)))
+        burst_limit = _bounded_int("LINK_BURST_LIMIT", 6, 0, 100)
+        try:
+            burst_window = float(os.getenv("LINK_BURST_WINDOW_SECONDS", "20") or 20)
+        except ValueError:
+            burst_window = 20.0
+        self.link_burst = BurstLimiter(burst_limit, max(1.0, min(burst_window, 300.0)))
         self.command_guild_id = command_guild_id
         self._register_commands()
 

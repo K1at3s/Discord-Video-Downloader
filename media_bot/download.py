@@ -324,6 +324,15 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
             # Instagram highlight album, so hand off to the Instagram flow.
             link = highlight
     providers = tuple(name for name in providers if not provider_skip(link, name))
+    try:
+        fault_rates = METRICS.failure_rates(link.platform, 24)
+    except Exception:
+        fault_rates = {}
+    if fault_rates and len(providers) > 2:
+        head = list(providers[:1])
+        tail = list(providers[1:])
+        tail.sort(key=lambda name: (1 if fault_rates.get(name, 0.0) >= 0.8 else 0, round(fault_rates.get(name, 0.0), 2)))
+        providers = tuple(head + tail)
     failures: list[str] = []
     oversize = False
     private = False
