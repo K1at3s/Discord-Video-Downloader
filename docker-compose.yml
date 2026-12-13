@@ -1,0 +1,41 @@
+services:
+  bot:
+    build: .
+    image: discord-video-bot:local
+    container_name: discord-video-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Persist runtime state inside the mounted volume.
+      DATABASE_PATH: /app/data/bot.sqlite3
+      LOG_FILE: /app/data/bot.log
+      HEALTH_PORT: ${HEALTH_PORT:-8080}
+    volumes:
+      - ./data:/app/data
+      # Optional: mount a Netscape/Cookie-header cookie file and set COOKIE_FILE=/app/cookies.txt
+      # - ./cookies.txt:/app/cookies.txt:ro
+    ports:
+      - "${HEALTH_PORT:-8080}:${HEALTH_PORT:-8080}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.getenv('HEALTH_PORT','8080'), timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # Optional self-hosted Cobalt (recommended for YouTube/extra platforms).
+  # Uncomment and set COBALT_API_URL=http://cobalt:9000/ in .env.
+  # cobalt:
+  #   image: ghcr.io/imputnet/cobalt:11
+  #   container_name: cobalt
+  #   restart: unless-stopped
+  #   init: true
+  #   read_only: true
+  #   ports:
+  #     - "9000:9000/tcp"
+  #   environment:
+  #     API_URL: "http://localhost:9000/"
+  #     COOKIE_PATH: "/cookies.json"
+  #   volumes:
+  #     - ./cookies.json:/cookies.json:ro
