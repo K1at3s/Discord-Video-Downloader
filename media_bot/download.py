@@ -975,6 +975,8 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
         partial = _partial_stream_result()
         if partial:
             return await _success(partial[0], partial[1])
+        LOG.info("provider_summary platform=%s providers=%s failures=%s oversize=%s private=%s bot_check=%s rate_limited=%s",
+                 link.platform, len(providers), ",".join(failures[:8]), oversize, private, bot_check, rate_limited)
         if oversize:
             raise DownloadError("Medya Discord yükleme sınırını aşıyor. Daha düşük kalite seçmeyi deneyin veya dosyayı küçültün.")
         if bot_check and link.platform == "youtube":
