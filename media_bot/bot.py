@@ -332,6 +332,11 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
             for field in ("entries", "bytes", "hits", "misses", "stores"):
                 gauge(f"discord_video_bot_{cache_name}_{field}", cache.get(field, 0),
                       f"{cache_name} {field}.")
+            lookups = int(cache.get("hits", 0)) + int(cache.get("misses", 0))
+            ratio = (int(cache.get("hits", 0)) / lookups) if lookups else 0.0
+            gauge(f"discord_video_bot_{cache_name}_hit_ratio", ratio, f"{cache_name} hit ratio (0..1).")
+        breakers = (payload.get("providers") or {}).get("open") or {}
+        gauge("discord_video_bot_open_circuits", len(breakers), "Number of open provider circuits.")
         quota = getattr(self, "user_quota", None)
         if quota is not None and quota.enabled:
             try:
