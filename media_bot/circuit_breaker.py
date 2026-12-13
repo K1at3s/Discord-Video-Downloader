@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import re
 import ssl
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
+
+LOG = logging.getLogger(__name__)
 
 
 @dataclass
@@ -30,6 +35,62 @@ class CircuitBreaker:
         self.clock = clock
         self._states: dict[tuple[str, str], _State] = {}
         self._lock = threading.Lock()
+        self._path: Path | None = None
+        self._dirty_at = 0.0
+
+    def configure(self, path: Path | None) -> None:
+        with self._lock:
+            self._path = path
+        if path is not None:
+            self._load(path)
+
+    def _load(self, path: Path) -> None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except Exception as exc:
+            LOG.warning("Circuit breaker state could not be loaded: %s", exc)
+            return
+        now = self.clock()
+        loaded: dict[tuple[str, str], _State] = {}
+        for key, value in (data.get("open") or {}).items():
+            if not isinstance(key, str) or "/" not in key or not isinstance(value, dict):
+                continue
+            provider, platform = key.split("/", 1)
+            remaining = float(value.get("remaining", 0) or 0)
+            failures = int(value.get("failures", self.max_failures) or self.max_failures)
+            if remaining <= 0:
+                continue
+            loaded[(provider, platform)] = _State(failures=failures, opened_until=now + remaining)
+        if loaded:
+            with self._lock:
+                self._states.update(loaded)
+            LOG.info("Loaded %d open provider circuit(s)", len(loaded))
+
+    def _save_locked(self, force: bool = False) -> None:
+        path = self._path
+        if path is None:
+            return
+        now = self.clock()
+        if not force and now - self._dirty_at < 5:
+            return
+        self._dirty_at = now
+        payload = {"open": {
+            f"{provider}/{platform}": {
+                "remaining": round(max(0.0, state.opened_until - now), 1),
+                "failures": state.failures,
+            }
+            for (provider, platform), state in self._states.items()
+            if state.opened_until > now
+        }}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
+        except Exception as exc:
+            LOG.warning("Circuit breaker state could not be saved: %s", exc)
 
     def allow(self, provider: str, platform: str) -> bool:
         with self._lock:
@@ -43,6 +104,7 @@ class CircuitBreaker:
     def success(self, provider: str, platform: str) -> None:
         with self._lock:
             self._states[(provider, platform)] = _State()
+            self._save_locked()
 
     def failure(self, provider: str, platform: str, *, permanent: bool = False) -> bool:
         """Record a provider fault; return True if its circuit is now open.
@@ -56,6 +118,7 @@ class CircuitBreaker:
             if state.probing or state.failures >= self.max_failures or permanent:
                 state.opened_until = self.clock() + (self.cooldown * 2 if permanent else self.cooldown)
                 state.probing = False
+                self._save_locked()
                 return True
             return False
 
@@ -70,6 +133,7 @@ class CircuitBreaker:
             if state and state.probing:
                 state.probing = False
                 state.opened_until = self.clock()
+                self._save_locked()
 
     def snapshot(self) -> dict:
         """Open circuits and remaining cooldowns, for the health endpoint."""
