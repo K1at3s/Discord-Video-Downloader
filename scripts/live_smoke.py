@@ -30,10 +30,19 @@ SAMPLES = [
 
 
 async def main() -> None:
-    for url in SAMPLES:
+    args = sys.argv[1:]
+    only = None
+    urls = [a for a in args if a.startswith("http")]
+    for arg in args:
+        if arg.startswith("--platform="):
+            only = arg.split("=", 1)[1].strip().lower()
+    samples = urls or SAMPLES
+    for url in samples:
         link = parse_link(url)
         if link is None:
             print("SKIP unparsable", url)
+            continue
+        if only and link.platform != only:
             continue
         folder = Path(tempfile.mkdtemp(prefix="smoke-"))
         try:

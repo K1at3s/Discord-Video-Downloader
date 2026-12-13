@@ -130,8 +130,16 @@ async def _stream(client: httpx.AsyncClient, url: str, platform: str, output: Pa
             if content_length.isdecimal() and int(content_length) > max_bytes:
                 return False
             size = 0
+            first = b""
             with output.open("wb") as file:
                 async for chunk in response.aiter_bytes(64 * 1024):
+                    if not first:
+                        first = chunk[:256].lstrip()
+                        sniff = first.lower()
+                        if sniff.startswith((b"<!doctype", b"<html", b"<head", b"<body", b"{", b"[")):
+                            file.close()
+                            output.unlink(missing_ok=True)
+                            return False
                     size += len(chunk)
                     if size > max_bytes:
                         file.close()

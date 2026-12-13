@@ -156,6 +156,24 @@ class OrchestrationMixin:
                             elapsed_ms=int((time.monotonic() - started) * 1000),
                         )
                         return
+                    burst = getattr(self, "link_burst", None)
+                    if burst is not None and message.author.id != owner_id:
+                        allowed, wait_s = burst.allow(message.author.id)
+                        if not allowed:
+                            await self._reply(message, f"⏳ Çok hızlı istek gönderdin. {wait_s} saniye sonra tekrar dene.")
+                            REQUESTS.record(
+                                guild_id=getattr(message.guild, "id", None),
+                                guild_name=getattr(message.guild, "name", None),
+                                channel_id=getattr(message.channel, "id", None),
+                                user_id=getattr(message.author, "id", None),
+                                user_name=str(getattr(message.author, "name", message.author)),
+                                platform=link.platform,
+                                url=link.url,
+                                outcome="skipped",
+                                detail="burst",
+                                elapsed_ms=int((time.monotonic() - started) * 1000),
+                            )
+                            return
                     quota = getattr(self, "user_quota", None)
                     if quota is not None and message.author.id != owner_id:
                         try:
