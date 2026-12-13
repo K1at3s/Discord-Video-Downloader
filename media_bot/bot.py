@@ -130,6 +130,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         self._health_task: asyncio.Task | None = None
         self._health_skips = 0
         self._backup_task: asyncio.Task | None = None
+        self._temp_cleanup_task: asyncio.Task | None = None
         self._health_server = None
         self._cookie_checked = False
         self._disk_warned_at = 0.0
@@ -180,7 +181,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         register_commands(self)
     async def close(self) -> None:
         tasks = [
-            task for task in (self._health_task, self._backup_task, *tuple(self._background_tasks))
+            task for task in (self._health_task, self._backup_task, self._temp_cleanup_task, *tuple(self._background_tasks))
             if task is not None and not task.done()
         ]
         for task in tasks:
@@ -189,6 +190,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
             await asyncio.gather(*tasks, return_exceptions=True)
         self._health_task = None
         self._backup_task = None
+        self._temp_cleanup_task = None
         self._background_tasks.clear()
         if self._health_server is not None:
             try:
@@ -214,6 +216,8 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         if self._backup_task is None or self._backup_task.done():
             if env_enabled("BACKUP_ENABLED") is not False:
                 self._backup_task = asyncio.create_task(self._backup_loop())
+        if getattr(self, "_temp_cleanup_task", None) is None or self._temp_cleanup_task.done():
+            self._temp_cleanup_task = asyncio.create_task(self._temp_cleanup_loop())
         if not self._cookie_checked:
             self._cookie_checked = True
             await self._warn_cookie_expiry()
@@ -389,6 +393,22 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         except (discord.HTTPException, AttributeError):
             LOG.warning("Çerez uyarısı sahibine gönderilemedi")
 
+    async def _temp_cleanup_loop(self) -> None:
+        interval_hours = _bounded_int("TEMP_CLEANUP_INTERVAL_HOURS", 1, 1, 24)
+        max_age_hours = _bounded_int("TEMP_CLEANUP_MAX_AGE_HOURS", 2, 1, 168)
+        await asyncio.sleep(30)
+        while not self.is_closed():
+            try:
+                from .backup import cleanup_stale_temp_dirs
+                removed = await asyncio.to_thread(cleanup_stale_temp_dirs, "discord-media-", max_age_hours)
+                if removed:
+                    LOG.info("Temp cleanup removed=%d max_age_h=%d", removed, max_age_hours)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOG.exception("Temp cleanup failed")
+            await asyncio.sleep(interval_hours * 3600)
+
     async def _backup_loop(self) -> None:
         interval_hours = _bounded_int("BACKUP_INTERVAL_HOURS", 24, 1, 168)
         keep = _bounded_int("BACKUP_KEEP", 7, 1, 90)
@@ -402,7 +422,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
                 paths = database_paths(self.database_path)
                 await asyncio.to_thread(backup_databases, paths, root, keep, max_age_days=max_age_days)
                 from .backup import cleanup_stale_temp_dirs
-                await asyncio.to_thread(cleanup_stale_temp_dirs)
+                await asyncio.to_thread(cleanup_stale_temp_dirs, "discord-media-", _bounded_int("TEMP_CLEANUP_MAX_AGE_HOURS", 2, 1, 168))
                 now = time.time()
                 vacuum_due = bool(vacuum_hours) and (now - self._last_vacuum_at >= vacuum_hours * 3600)
                 from .sqlite_util import maintain_databases
