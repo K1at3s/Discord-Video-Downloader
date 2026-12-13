@@ -488,7 +488,28 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
             elif opened:
                 LOG.warning("Provider cooldown opened: %s/%s", name, link.platform)
             reported = True
-            if any(p.is_file() and p.suffix.lower() in MEDIA_SUFFIXES and p.stat().st_size > max_bytes for p in target.rglob("*")):
+            oversized = [p for p in target.rglob("*")
+                         if p.is_file() and p.suffix.lower() in MEDIA_SUFFIXES and p.stat().st_size > max_bytes]
+            if oversized:
+                # Last-resort: transcode a single oversized video down to the upload limit.
+                from .video_fit import fit_video
+
+                rescued: list[Path] = []
+                for src in oversized[:1]:
+                    if src.suffix.lower() not in {".mp4", ".mov", ".webm", ".mkv"}:
+                        continue
+                    dst = src.with_name(src.stem + ".fit.mp4")
+                    if await fit_video(src, dst, max_bytes):
+                        src.unlink(missing_ok=True)
+                        rescued.append(dst)
+                if rescued:
+                    files = media_files(target, max_bytes)
+                    if files:
+                        BREAKERS.success(name, link.platform)
+                        reported = True
+                        await asyncio.to_thread(METRICS.record, link.platform, name, "success", int((time.monotonic() - started) * 1000))
+                        LOG.info("Oversized media transcoded to fit limit via %s (%d files)", name, len(files))
+                        return files, name
                 oversize = True
             if not error or error.strip().lower() in NO_MEDIA_RESULTS:
                 LOG.info("%s found no media for %s", name, link.platform)
