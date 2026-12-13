@@ -66,6 +66,9 @@ class OrchestrationMixin:
                 return
             await self._reply_errors(message, argument)
             return
+        if command in {"!health", "!saglik", "!sağlık"}:
+            await self._reply_health(message)
+            return
         if command in {"!cache", "!önbellek", "!onbellek"}:
             await self._reply_cache(message)
             return

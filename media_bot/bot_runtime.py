@@ -14,11 +14,25 @@ import discord
 
 def _configure_logging() -> None:
     """Console output plus a rotating file so long runs do not fill the disk."""
+    import json
     from logging.handlers import RotatingFileHandler
+
+    class _JsonFormatter(logging.Formatter):
+        def format(self, record: logging.LogRecord) -> str:
+            payload = {
+                "ts": self.formatTime(record, self.datefmt),
+                "level": record.levelname,
+                "logger": record.name,
+                "msg": record.getMessage(),
+            }
+            if record.exc_info:
+                payload["exc"] = self.formatException(record.exc_info)
+            return json.dumps(payload, ensure_ascii=False)
 
     level_name = os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO"
     level = getattr(logging, level_name, logging.INFO)
-    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    fmt = os.getenv("LOG_FORMAT", "text").strip().lower()
+    formatter = _JsonFormatter() if fmt == "json" else logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     root = logging.getLogger()
     root.setLevel(level)
     for handler in list(root.handlers):
@@ -36,7 +50,7 @@ def _configure_logging() -> None:
         file_handler = RotatingFileHandler(path, maxBytes=10 * 1024 * 1024,
                                            backupCount=7, encoding="utf-8")
     except OSError as exc:
-        logging.getLogger(__name__).warning("Log dosyası açılamadı: %s", exc)
+        logging.getLogger(__name__).warning("Log dosyasi acilamadi: %s", exc)
         return
     file_handler.setFormatter(formatter)
     root.addHandler(file_handler)

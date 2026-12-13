@@ -205,12 +205,16 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
         providers = ("direct", "weibovideo", "gallery-dl", "yt-dlp")
     elif platform == "streamable":
         providers = ("direct", "streamabledl", "yt-dlp")
+    elif platform in {"pinterest", "vimeo", "twitch", "soundcloud", "tumblr", "snapchat", "loom", "vk", "bilibili"}:
+        providers = ("yt-dlp", "gallery-dl")
     else:
         # Reddit's anonymous .json endpoint frequently returns 403; try the
         # video services first and leave JSON as a last-resort legacy route.
         providers = ("rapidsave", "redditdownloader", "vette", "gallery-dl", "yt-dlp", "direct")
-    if cobalt_enabled and platform in {"instagram", "facebook", "reddit", "x", "tiktok", "streamable"}:
-        providers = providers[:1] + ("cobalt",) + providers[1:]
+    cobalt_platforms = {"instagram", "facebook", "reddit", "x", "tiktok", "streamable",
+                        "pinterest", "vimeo", "twitch", "soundcloud", "tumblr", "snapchat", "loom", "vk", "bilibili"}
+    if cobalt_enabled and platform in cobalt_platforms:
+        providers = providers[:1] + ("cobalt",) + tuple(p for p in providers[1:] if p != "cobalt")
     if platform == "x":
         providers += ("vxtwitter", "you-get")
     elif platform == "instagram":

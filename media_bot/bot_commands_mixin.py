@@ -338,6 +338,31 @@ class AdminCommandsMixin:
                 hours = parsed
         await self._reply(message, REQUESTS.format_errors(hours)[:1900])
 
+    async def _reply_health(self, message: discord.Message) -> None:
+        if not _is_admin(message) and getattr(message.author, "id", None) != self.owner_id:
+            await self._reply(message, "Bu komut için yönetici yetkisi gerekli.")
+            return
+        payload = self.health_payload()
+        queue = payload.get("queue") or {}
+        disk = payload.get("disk") or {}
+        breakers = (payload.get("providers") or {}).get("open") or {}
+        cache = payload.get("cache") or {}
+        cards = payload.get("card_cache") or {}
+        lines = [
+            "🩺 Bot sağlık özeti",
+            f"Durum: **{payload.get('status')}** | Uptime: {payload.get('uptime_seconds', 0)} sn | Guild: {payload.get('guilds', 0)} | Ping: {payload.get('latency_ms', 0)} ms",
+            f"Kuyruk: aktif {queue.get('active', 0)}/{queue.get('capacity', 0)} | bekleyen {queue.get('waiting', 0)}",
+            f"Disk: boş {_human_bytes(int((disk.get('free_mb') or 0) * 1024 * 1024))} / eşik {disk.get('min_free_mb', 0)} MB | ok={disk.get('ok')}",
+            f"Medya cache: {cache.get('entries', 0)} kayıt, {_human_bytes(int(cache.get('bytes') or 0))}, hit={cache.get('hits', 0)} miss={cache.get('misses', 0)}",
+            f"Kart cache: {cards.get('entries', 0)} kayıt, {_human_bytes(int(cards.get('bytes') or 0))}, hit={cards.get('hits', 0)} miss={cards.get('misses', 0)}",
+        ]
+        if breakers:
+            items = ", ".join(f"{name} (~{sec}s)" for name, sec in list(breakers.items())[:8])
+            lines.append(f"Açık circuit: {items}")
+        else:
+            lines.append("Açık circuit: yok")
+        await self._reply(message, "\n".join(lines)[:1900])
+
     async def _reply_cache(self, message: discord.Message) -> None:
         def ttl_text(seconds: float) -> str:
             if seconds >= 3600:
@@ -382,10 +407,22 @@ class AdminCommandsMixin:
         lines.append("Temizlemek için (sahip): `!cachetemizle`")
         await self._reply(message, "\n".join(lines)[:1900])
 
-    async def _reply_cache_clear(self, message: discord.Message) -> None:
-        media = MEDIA_CACHE.clear() if MEDIA_CACHE.enabled else 0
-        cards = CARD_CACHE.clear() if CARD_CACHE.enabled else 0
-        highlight = HIGHLIGHTS.cache.clear() if HIGHLIGHTS.cache else 0
+    async def _reply_cache_clear(self, message: discord.Message, argument: str = "") -> None:
+        target = (argument or "").strip().lower()
+        media = cards = highlight = 0
+        if target in {"", "all", "hepsi", "tum", "tümü"}:
+            media = MEDIA_CACHE.clear() if MEDIA_CACHE.enabled else 0
+            cards = CARD_CACHE.clear() if CARD_CACHE.enabled else 0
+            highlight = HIGHLIGHTS.cache.clear() if HIGHLIGHTS.cache else 0
+        elif target in {"media", "genel"}:
+            media = MEDIA_CACHE.clear() if MEDIA_CACHE.enabled else 0
+        elif target in {"cards", "kart", "kartlar"}:
+            cards = CARD_CACHE.clear() if CARD_CACHE.enabled else 0
+        elif target in {"highlight", "highlights"}:
+            highlight = HIGHLIGHTS.cache.clear() if HIGHLIGHTS.cache else 0
+        else:
+            await self._reply(message, "Kullanım: !cachetemizle [media|cards|highlight|all]")
+            return
         await self._reply(
             message,
             f"🧹 Önbellek temizlendi · genel medya: {media} kayıt · "
