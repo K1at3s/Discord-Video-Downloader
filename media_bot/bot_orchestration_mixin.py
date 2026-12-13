@@ -40,7 +40,7 @@ class OrchestrationMixin:
         if command in {"!yardim", "!yardım", "!help", "!komutlar"}:
             await self._reply(message, i18n.help_text(i18n.locale_for_message(message)))
             return
-        if content in {"!metrics", "!botmetrics", "!durum", "!botdurum"}:
+        if content in {"!metrics", "!botmetrics", "!durum", "!botdurum", "!providers", "!provider"}:
             await self._reply_metrics(message)
             return
         if command in {"!stats", "!istatistik", "!log", "!logs", "!islem", "!işlem",

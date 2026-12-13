@@ -247,6 +247,10 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
                 for path, info in self._last_db_maintenance.items()
             },
         }
+        try:
+            provider_metrics = METRICS.format_text(24)
+        except Exception:
+            provider_metrics = ""
         return {
             "status": "ok" if ready else "starting",
             "uptime_seconds": int(time.time() - self.started_at),
@@ -263,6 +267,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
             "backup": backup_info,
             "db_maintenance": db_maintenance,
             "providers": breakers,
+            "provider_metrics_24h": provider_metrics[:4000],
             "cobalt": bool(self.cobalt_url),
             "maintenance": MAINTENANCE.active,
             "cookies": {key: cookies[key] for key in ("total", "expired", "expiring", "netscape")},
