@@ -135,6 +135,16 @@ def _cookies(cookie_file: Path | None) -> list[str]:
     return ["--cookies", str(jar)] if jar else []
 
 
+def _yt_dlp_format(max_bytes: int) -> str:
+    mb = max(8, max_bytes // (1024 * 1024))
+    # Prefer formats that are likely to fit the Discord upload limit before download.
+    return (
+        f"bv*[ext=mp4][filesize<{mb}M]+ba[ext=m4a][filesize<{max(2, mb // 8)}M]/"
+        f"b[ext=mp4][filesize<{mb}M]/"
+        f"bv*[filesize<{mb}M]+ba/best[filesize<{mb}M]/bv*+ba/best"
+    )
+
+
 async def _yt_dlp(link: PostLink, folder: Path, max_bytes: int, cookie_file: Path | None) -> tuple[int, str]:
     command = [
         sys.executable, "-m", "yt_dlp", "--no-config",
@@ -143,7 +153,7 @@ async def _yt_dlp(link: PostLink, folder: Path, max_bytes: int, cookie_file: Pat
         "--socket-timeout", "15", "--retries", "2", "--fragment-retries", "2", "--extractor-retries", "1",
         "--concurrent-fragments", "4", "--no-part",
         "--restrict-filenames", "--no-write-thumbnail",
-        "--merge-output-format", "mp4", "-f", "bv*+ba/best",
+        "--merge-output-format", "mp4", "-f", _yt_dlp_format(max_bytes),
         "-o", str(folder / "%(id)s_%(playlist_index)s.%(ext)s"),
         *_cookies(cookie_file), link.url,
     ]
