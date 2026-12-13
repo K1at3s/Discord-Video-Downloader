@@ -52,18 +52,29 @@ async def fit_video(source: Path, target: Path, max_bytes: int, *,
             video_rate = int(max_bytes * 8 * 0.78 / duration) - audio_rate
             if video_rate < 150_000:
                 return False
+            import os
+            hw = os.getenv("FFMPEG_HWACCEL", "auto").strip().lower()
+            encoders = [("libx264", ["-preset", "veryfast"])]
+            if hw in {"auto", "nvenc"}:
+                encoders.insert(0, ("h264_nvenc", ["-preset", "p4"]))
+            if hw == "qsv":
+                encoders.insert(0, ("h264_qsv", ["-preset", "veryfast"]))
             for factor in (1.0, 0.72):
-                target.unlink(missing_ok=True)
-                code, _ = await _command(
-                    "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
-                    "-i", str(source), "-map", "0:v:0", "-map", "0:a?",
-                    "-vf", f"scale=w='min({max_height},iw)':h=-2",
-                    "-c:v", "libx264", "-preset", "veryfast", "-b:v", str(int(video_rate * factor)),
-                    "-c:a", "aac", "-b:a", str(audio_rate),
-                    "-movflags", "+faststart", str(target), timeout=180,
-                )
-                if code == 0 and target.is_file() and 0 < target.stat().st_size <= max_bytes:
-                    return True
+                for encoder, preset in encoders:
+                    target.unlink(missing_ok=True)
+                    code, _ = await _command(
+                        "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                        "-i", str(source), "-map", "0:v:0", "-map", "0:a?",
+                        "-vf", f"scale=w='min({max_height},iw)':h=-2",
+                        "-c:v", encoder, *preset, "-b:v", str(int(video_rate * factor)),
+                        "-c:a", "aac", "-b:a", str(audio_rate),
+                        "-movflags", "+faststart", str(target), timeout=180,
+                    )
+                    if code == 0 and target.is_file() and 0 < target.stat().st_size <= max_bytes:
+                        return True
+                    # If hardware encoder failed, try next encoder.
+                # try smaller bitrate with same encoder order
+
         except (TimeoutError, OSError, ValueError, KeyError, TypeError):
             return False
         finally:
