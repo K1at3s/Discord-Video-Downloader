@@ -149,6 +149,33 @@ def parse_link(raw: str) -> PostLink | None:
             video_id = match.group(1) if match else None
         if video_id:
             return PostLink("youtube", f"https://www.youtube.com/watch?v={video_id}", video_id)
+    elif _host(host, "pinterest.com") or _host(host, "pinterest.co.uk") or host == "pin.it":
+        if host == "pin.it" or re.search(r"/pin/\d+", path):
+            return PostLink("pinterest", clean)
+    elif host in {"vimeo.com", "www.vimeo.com", "player.vimeo.com"}:
+        if re.search(r"/(?:video/)?\d+", path):
+            return PostLink("vimeo", clean)
+    elif host in {"clips.twitch.tv", "www.twitch.tv", "m.twitch.tv", "twitch.tv"}:
+        if host == "clips.twitch.tv" or re.search(r"/clip/|/videos/\d+", path):
+            return PostLink("twitch", clean)
+    elif host in {"soundcloud.com", "www.soundcloud.com", "m.soundcloud.com", "on.soundcloud.com"}:
+        if host == "on.soundcloud.com" or re.fullmatch(r"/[^/]+/(?:sets/)?[^/]+/?", path):
+            return PostLink("soundcloud", clean)
+    elif _host(host, "tumblr.com"):
+        if re.search(r"/post/\d+", path) or re.fullmatch(r"/[^/]+/\d+", path):
+            return PostLink("tumblr", clean)
+    elif host in {"www.snapchat.com", "snapchat.com", "t.snapchat.com"}:
+        if re.search(r"/(?:spotlight|t)/[A-Za-z0-9_-]+", path) or re.search(r"/add/", path) is None and len(path.strip("/")) > 3:
+            return PostLink("snapchat", clean)
+    elif host in {"www.loom.com", "loom.com"}:
+        if re.search(r"/(?:share|embed)/[A-Za-z0-9]+", path):
+            return PostLink("loom", clean)
+    elif host in {"vk.com", "www.vk.com", "m.vk.com", "vkvideo.ru", "www.vkvideo.ru"}:
+        if re.search(r"video-?\d+_\d+", path) or "z=" in parts.query:
+            return PostLink("vk", clean)
+    elif host in {"bilibili.com", "www.bilibili.com", "m.bilibili.com", "b23.tv"}:
+        if host == "b23.tv" or re.search(r"/video/(?:BV[A-Za-z0-9]+|av\d+)", path, re.IGNORECASE):
+            return PostLink("bilibili", clean)
     return None
 
 

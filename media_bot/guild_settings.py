@@ -18,6 +18,7 @@ LOCALE_CHOICES = ("auto", "tr", "en")
 PLATFORM_CHOICES = (
     "instagram", "tiktok", "facebook", "reddit", "spotify", "youtube",
     "x", "threads", "douyin", "weibo", "streamable", "bluesky",
+    "pinterest", "vimeo", "twitch", "soundcloud", "tumblr", "snapchat", "loom", "vk", "bilibili",
 )
 
 
