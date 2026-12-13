@@ -121,6 +121,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         self.gallery_rs_path = gallery_rs_path
         self.owner_id = STATS_OWNER_ID
         self.database_path = database_path or Path(__file__).resolve().parent.parent / "data" / "bot.sqlite3"
+        BREAKERS.configure(self.database_path.parent / "circuit_breaker.json")
         self.concurrency = concurrency
         self.started_at = time.time()
         self.adult_quota = AdultQuota(self.database_path)

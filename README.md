@@ -312,3 +312,25 @@ https://www.tiktok.com/@user/video/123456789
 - **Reddit işlenmiyor:** +18 bilgisi doğrulanamazsa veya kanal NSFW değilse bot bağlantıyı reddeder.
 
 Token, çerez dosyası, SQLite veritabanı ve indirilen medya dosyalarını repoya göndermeyin.
+
+
+## Docker
+
+Docker Desktop (Windows/macOS) veya Docker Engine (Linux) ile:
+
+`ash
+cp .env.example .env
+# .env içinde DISCORD_TOKEN ayarlayın
+docker compose up -d --build
+`
+
+- Veriler ./data dizinine yazılır (SQLite, log, cache, yedek).
+- Sağlık ucu varsayılan olarak http://127.0.0.1:8080/healthz ve /metrics üzerindedir.
+- Çerez dosyası için docker-compose.yml içindeki volume satırını açıp COOKIE_FILE=/app/cookies.txt ayarlayın.
+- Opsiyonel self-hosted Cobalt için docker-compose.yml içindeki cobalt servis yorumunu açın ve .env içine COBALT_API_URL=http://cobalt:9000/ yazın.
+
+Windows'ta Docker Desktop kurulumu (winget):
+
+`powershell
+winget install -e --id Docker.DockerDesktop
+`
