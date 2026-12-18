@@ -36,7 +36,7 @@ from .threads_links import highlight_post_link
 from .web_providers import download_web
 
 LOG = logging.getLogger(__name__)
-MEDIA_SUFFIXES = {".mp4", ".mov", ".webm", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif"}
+MEDIA_SUFFIXES = {".mp4", ".mov", ".webm", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp3"}
 PROCESS_TIMEOUT = 90
 # A story/highlight is a single small file. Waiting too long for the first
 # provider keeps the user's queue locked, so give up quickly and hedge/fallback.
@@ -109,7 +109,11 @@ async def _run(command: list[str], timeout: int = PROCESS_TIMEOUT, folder: Path 
                 await asyncio.wait_for(asyncio.shield(communication), timeout=1)
             except TimeoutError:
                 if asyncio.get_running_loop().time() >= deadline:
-                    proc.kill()
+                    if proc.returncode is None:
+                        try:
+                            proc.kill()
+                        except ProcessLookupError:
+                            pass
                     await communication
                     return -1, "zaman aşımı"
                 if folder and max_total_bytes:
@@ -118,12 +122,19 @@ async def _run(command: list[str], timeout: int = PROCESS_TIMEOUT, folder: Path 
                     except OSError:
                         total = 0
                     if total > max_total_bytes:
-                        proc.kill()
+                        if proc.returncode is None:
+                            try:
+                                proc.kill()
+                            except ProcessLookupError:
+                                pass
                         await communication
                         return -1, "geçici dosya sınırı aşıldı"
     except asyncio.CancelledError:
         if proc.returncode is None:
-            proc.kill()
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
         await communication
         raise
     _, stderr = communication.result()
@@ -146,6 +157,11 @@ def _yt_dlp_format(max_bytes: int) -> str:
 
 
 async def _yt_dlp(link: PostLink, folder: Path, max_bytes: int, cookie_file: Path | None) -> tuple[int, str]:
+    format_args = (
+        ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "128K"]
+        if link.platform == "soundcloud"
+        else ["--merge-output-format", "mp4", "-f", _yt_dlp_format(max_bytes)]
+    )
     command = [
         sys.executable, "-m", "yt_dlp", "--no-config",
         "--yes-playlist" if link.platform == "threads" else "--no-playlist",
@@ -153,7 +169,7 @@ async def _yt_dlp(link: PostLink, folder: Path, max_bytes: int, cookie_file: Pat
         "--socket-timeout", "15", "--retries", "2", "--fragment-retries", "2", "--extractor-retries", "1",
         "--concurrent-fragments", "4", "--no-part",
         "--restrict-filenames", "--no-write-thumbnail",
-        "--merge-output-format", "mp4", "-f", _yt_dlp_format(max_bytes),
+        *format_args,
         "-o", str(folder / "%(id)s_%(playlist_index)s.%(ext)s"),
         *_cookies(cookie_file), link.url,
     ]
@@ -197,32 +213,54 @@ async def _gallery_rs(link: PostLink, folder: Path, max_bytes: int, cookie_file:
 
 
 def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabled: bool = False) -> tuple[str, ...]:
-    if platform not in {"instagram", "facebook", "reddit", "x", "tiktok", "threads", "douyin", "weibo", "streamable"}:
+    supported = {
+        "instagram", "facebook", "reddit", "x", "tiktok", "threads", "douyin", "weibo", "streamable",
+        "pinterest", "vimeo", "twitch", "soundcloud", "tumblr", "snapchat", "loom", "vk", "bilibili",
+    }
+    if platform not in supported:
         raise ValueError("Desteklenmeyen platform")
     if platform == "instagram":
         providers = ("embed", "indown", "fastdl", "snapsave", "indownio", "vette", "gendownload", "gallery-dl", "yt-dlp", "instaloader")
     elif platform == "tiktok":
-        providers = ("direct", "ssstik", "snaptik", "tikdownloader", "savetik", "gendownload", "yt-dlp", "gallery-dl")
+        providers = ("direct", "ssstik", "tnktok", "snaptik", "tikdownloader", "savetik", "gendownload", "yt-dlp", "gallery-dl")
     elif platform == "facebook":
-        providers = ("direct", "gendownload", "snapsave", "getfvid", "gallery-dl", "yt-dlp", "vette")
+        providers = ("direct", "facebed", "gendownload", "snapsave", "getfvid", "gallery-dl", "yt-dlp", "vette")
     elif platform == "x":
-        providers = ("direct", "tvd", "savetwt", "tweeload", "gendownload", "gallery-dl", "yt-dlp")
+        providers = ("direct", "x2twitter", "tvd", "savetwt", "tweeload", "gendownload", "gallery-dl", "yt-dlp")
     elif platform == "threads":
-        providers = ("threadsdl", "threadster", "ctweb", "threads-page", "yt-dlp", "vette")
+        providers = ("lovethreads", "threadsdl", "threadster", "ctweb", "threads-page", "yt-dlp", "vette")
     elif platform == "douyin":
         providers = ("direct", "weibovideo", "snapdouyin", "tikdownloader", "savetik", "yt-dlp")
     elif platform == "weibo":
         providers = ("direct", "weibovideo", "gallery-dl", "yt-dlp")
     elif platform == "streamable":
         providers = ("direct", "streamabledl", "yt-dlp")
-    elif platform in {"pinterest", "vimeo", "twitch", "soundcloud", "tumblr", "snapchat", "loom", "vk", "bilibili"}:
+    elif platform == "pinterest":
+        providers = ("savepin", "direct", "gallery-dl", "yt-dlp", "gendownload")
+    elif platform == "vimeo":
+        providers = ("direct", "yt-dlp", "gallery-dl")
+    elif platform == "twitch":
+        providers = ("direct", "yt-dlp", "gallery-dl")
+    elif platform == "soundcloud":
         providers = ("yt-dlp", "gallery-dl")
+    elif platform == "tumblr":
+        providers = ("direct", "gallery-dl", "yt-dlp")
+    elif platform == "snapchat":
+        providers = ("direct", "yt-dlp")
+    elif platform == "loom":
+        providers = ("direct", "yt-dlp")
+    elif platform == "vk":
+        providers = ("yt-dlp", "gallery-dl")
+    elif platform == "bilibili":
+        providers = ("direct", "yt-dlp", "gallery-dl")
     else:
         # Reddit's anonymous .json endpoint frequently returns 403; try the
         # video services first and leave JSON as a last-resort legacy route.
         providers = ("rapidsave", "redditdownloader", "vette", "gallery-dl", "yt-dlp", "direct")
-    cobalt_platforms = {"instagram", "facebook", "reddit", "x", "tiktok", "streamable",
-                        "pinterest", "vimeo", "twitch", "soundcloud", "tumblr", "snapchat", "loom", "vk", "bilibili"}
+    cobalt_platforms = {
+        "instagram", "facebook", "reddit", "x", "tiktok", "streamable",
+        "pinterest", "vimeo", "twitch", "soundcloud", "tumblr", "snapchat", "loom", "vk", "bilibili",
+    }
     if cobalt_enabled and platform in cobalt_platforms:
         providers = providers[:1] + ("cobalt",) + tuple(p for p in providers[1:] if p != "cobalt")
     if platform == "x":
@@ -300,15 +338,19 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
         except TimeoutError:
             return -1, "zaman aşımı"
     if name in {"indown", "tiktokio", "rapidsave", "btch", "vette", "embed", "threads-page", "threadsdl",
-                "ssstik", "snaptik", "fastdl", "threadster", "tvd", "savetwt", "snapsave",
-                "tweeload", "tikdownloader", "savetik", "getfvid", "ctweb", "streamabledl", "weibovideo"}:
+                "ssstik", "tnktok", "snaptik", "fastdl", "threadster", "lovethreads", "tvd", "savetwt",
+                "snapsave", "tweeload", "x2twitter", "tikdownloader", "savetik", "getfvid", "facebed",
+                "savepin", "ctweb", "streamabledl", "weibovideo"}:
         try:
             count, error = await asyncio.wait_for(download_web(name, link, target, max_bytes, cookie_file), timeout=30)
             return (0 if count else 1), error
         except TimeoutError:
             return -1, "zaman aşımı"
     try:
-        count, error = await asyncio.wait_for(download_cobalt(link.url, target, max_bytes, cobalt_url, cobalt_key), timeout=45)
+        count, error = await asyncio.wait_for(
+            download_cobalt(link.url, target, max_bytes, cobalt_url, cobalt_key, audio=link.platform == "soundcloud"),
+            timeout=45,
+        )
         return (0 if count else 1), error
     except TimeoutError:
         return -1, "zaman aşımı"
@@ -331,15 +373,15 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
     canonical = await canonical_facebook_post(link) if link.platform == "facebook" else None
     if canonical:
         link = canonical
-    providers = provider_order(link.platform, bool(cobalt_url), bool(gallery_rs_path))
     if link.platform == "threads":
         if highlight := highlight_post_link(link.url):
             # Threads-only short links like /s/highlight:<ig_id> point at an
             # Instagram highlight album, so hand off to the Instagram flow.
             link = highlight
+    providers = provider_order(link.platform, bool(cobalt_url), bool(gallery_rs_path))
     providers = tuple(name for name in providers if not provider_skip(link, name))
     try:
-        fault_rates = METRICS.failure_rates(link.platform, 24)
+        fault_rates = await asyncio.to_thread(METRICS.failure_rates, link.platform, 24)
     except Exception:
         fault_rates = {}
     if fault_rates and len(providers) > 2:
@@ -359,7 +401,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
     # without a full provider attempt.
     try:
         if link.platform == "reddit" and link.post_id:
-            est = await asyncio.to_thread(estimate_reddit_media_bytes, link)
+            est = await estimate_reddit_media_bytes(link)
             if est is not None and est > max_bytes:
                 raise DownloadError(
                     f"Bu submitin ortalama medya boyutu ({est // (1024*1024)} MB) "
@@ -728,8 +770,8 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                             # external winner (e.g. primary in hedge) still running
                             while pending:
                                 _, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-                            while not winner_task.done():
-                                await asyncio.sleep(0.2)
+                            if not winner_task.done():
+                                await asyncio.wait({winner_task})
                             try:
                                 wres = winner_task.result()
                             except BaseException:
@@ -952,8 +994,8 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                             await asyncio.to_thread(METRICS.record_winner, link.platform, provider)
                             return result
                         await HIGHLIGHTS.cache.singleflight_finish(hid, None)
-                    except Exception as exc:
-                        await HIGHLIGHTS.cache.singleflight_finish(hid, None, exc)
+                    except BaseException as exc:
+                        await HIGHLIGHTS.cache.singleflight_finish(hid, None, exc if isinstance(exc, Exception) else None)
                         if claimed and user_id is not None and HIGHLIGHTS.user_quota:
                             await HIGHLIGHTS.user_quota.arelease(user_id)
                         raise

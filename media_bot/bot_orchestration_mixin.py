@@ -76,7 +76,7 @@ class OrchestrationMixin:
             if message.author.id != owner_id:
                 await self._reply(message, "Bu komut yalnızca bot sahibine açık.")
                 return
-            await self._reply_cache_clear(message)
+            await self._reply_cache_clear(message, argument)
             return
         if command in {"!info", "!profil", "!me", "!kimlik"}:
             await self._reply_user_info(message, argument)
@@ -98,8 +98,9 @@ class OrchestrationMixin:
             await self._reply(message, MAINTENANCE.message)
             return
         locale = B.i18n.locale_for_message(message)
+        guild_settings_pre = SETTINGS.get(getattr(message.guild, "id", 0))
         auto_thread = getattr(self, "_auto_thread_message", None)
-        if auto_thread:
+        if auto_thread and any(guild_settings_pre.platform_enabled(item.platform) for item in links):
             message = await auto_thread(message, links)
         status_notice: discord.Message | None = None
         cancel_view = None
@@ -177,30 +178,6 @@ class OrchestrationMixin:
                                 elapsed_ms=int((time.monotonic() - started) * 1000),
                             )
                             return
-                    quota = getattr(self, "user_quota", None)
-                    if quota is not None and message.author.id != owner_id:
-                        try:
-                            decision = await quota.aclaim(message.author.id)
-                        except Exception:
-                            LOG.exception("User quota check failed")
-                        else:
-                            if not decision.allowed:
-                                await self._reply(
-                                    message, B.i18n.quota_message(decision, locale)
-                                )
-                                REQUESTS.record(
-                                    guild_id=getattr(message.guild, "id", None),
-                                    guild_name=getattr(message.guild, "name", None),
-                                    channel_id=getattr(message.channel, "id", None),
-                                    user_id=getattr(message.author, "id", None),
-                                    user_name=str(getattr(message.author, "name", message.author)),
-                                    platform=link.platform,
-                                    url=link.url,
-                                    outcome="skipped",
-                                    detail="quota",
-                                    elapsed_ms=int((time.monotonic() - started) * 1000),
-                                )
-                                return
                     guild_quota = getattr(self, "guild_quota", None)
                     guild_id = getattr(message.guild, "id", None)
                     if guild_quota is not None and guild_id is not None and message.author.id != owner_id:
@@ -223,6 +200,30 @@ class OrchestrationMixin:
                                     url=link.url,
                                     outcome="skipped",
                                     detail="guild_quota",
+                                    elapsed_ms=int((time.monotonic() - started) * 1000),
+                                )
+                                return
+                    quota = getattr(self, "user_quota", None)
+                    if quota is not None and message.author.id != owner_id:
+                        try:
+                            decision = await quota.aclaim(message.author.id)
+                        except Exception:
+                            LOG.exception("User quota check failed")
+                        else:
+                            if not decision.allowed:
+                                await self._reply(
+                                    message, B.i18n.quota_message(decision, locale)
+                                )
+                                REQUESTS.record(
+                                    guild_id=getattr(message.guild, "id", None),
+                                    guild_name=getattr(message.guild, "name", None),
+                                    channel_id=getattr(message.channel, "id", None),
+                                    user_id=getattr(message.author, "id", None),
+                                    user_name=str(getattr(message.author, "name", message.author)),
+                                    platform=link.platform,
+                                    url=link.url,
+                                    outcome="skipped",
+                                    detail="quota",
                                     elapsed_ms=int((time.monotonic() - started) * 1000),
                                 )
                                 return
@@ -332,9 +333,10 @@ class OrchestrationMixin:
 
     async def _reply(self, message: discord.Message, content: str = "", files: list[Path] | None = None,
                      *, embed: discord.Embed | None = None, view: discord.ui.View | None = None,
-                     as_reply: bool | None = None) -> discord.Message:
+                     as_reply: bool | None = None, spoiler: bool = False) -> discord.Message:
         try:
-            return await self._reply_once(message, content, files, embed=embed, view=view, as_reply=as_reply)
+            return await self._reply_once(message, content, files, embed=embed, view=view,
+                                          as_reply=as_reply, spoiler=spoiler)
         except discord.HTTPException as exc:
             if not files or not _upload_too_large(exc):
                 raise
@@ -342,16 +344,18 @@ class OrchestrationMixin:
             if not shrunk:
                 raise
             LOG.info("Discord rejected an upload as too large; retrying %d file(s) smaller", len(shrunk))
-            return await self._reply_once(message, content, shrunk, embed=embed, view=view, as_reply=as_reply)
+            return await self._reply_once(message, content, shrunk, embed=embed, view=view,
+                                          as_reply=as_reply, spoiler=spoiler)
 
     async def _reply_once(self, message: discord.Message, content: str = "", files: list[Path] | None = None,
                           *, embed: discord.Embed | None = None,
                           view: discord.ui.View | None = None,
-                          as_reply: bool | None = None) -> discord.Message:
+                          as_reply: bool | None = None,
+                          spoiler: bool = False) -> discord.Message:
         with ExitStack() as stack:
             attachments = []
             for path in files or []:
-                attachment = discord.File(path, filename=path.name)
+                attachment = discord.File(path, filename=path.name, spoiler=spoiler)
                 stack.callback(attachment.close)
                 attachments.append(attachment)
             use_reply = True

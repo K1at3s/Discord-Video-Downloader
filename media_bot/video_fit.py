@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 VIDEO_SLOTS = asyncio.Semaphore(2)
+_UNAVAILABLE_HW_ENCODERS: set[str] = set()
 
 
 async def _command(*args: str, timeout: int) -> tuple[int, bytes]:
@@ -18,7 +19,10 @@ async def _command(*args: str, timeout: int) -> tuple[int, bytes]:
     try:
         stdout, _ = await asyncio.wait_for(process.communicate(), timeout)
     except (TimeoutError, asyncio.CancelledError):
-        process.kill()
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
         await process.communicate()
         raise
     return process.returncode or 0, stdout
@@ -55,24 +59,27 @@ async def fit_video(source: Path, target: Path, max_bytes: int, *,
             import os
             hw = os.getenv("FFMPEG_HWACCEL", "auto").strip().lower()
             encoders = [("libx264", ["-preset", "veryfast"])]
-            if hw in {"auto", "nvenc"}:
+            if hw in {"auto", "nvenc"} and "h264_nvenc" not in _UNAVAILABLE_HW_ENCODERS:
                 encoders.insert(0, ("h264_nvenc", ["-preset", "p4"]))
-            if hw == "qsv":
+            if hw == "qsv" and "h264_qsv" not in _UNAVAILABLE_HW_ENCODERS:
                 encoders.insert(0, ("h264_qsv", ["-preset", "veryfast"]))
             for factor in (1.0, 0.72):
-                for encoder, preset in encoders:
+                for encoder, preset in list(encoders):
                     target.unlink(missing_ok=True)
                     code, _ = await _command(
                         "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
                         "-i", str(source), "-map", "0:v:0", "-map", "0:a?",
-                        "-vf", f"scale=w='min({max_height},iw)':h=-2",
+                        "-vf", f"scale=-2:'min({max_height},ih)'",
                         "-c:v", encoder, *preset, "-b:v", str(int(video_rate * factor)),
                         "-c:a", "aac", "-b:a", str(audio_rate),
                         "-movflags", "+faststart", str(target), timeout=180,
                     )
                     if code == 0 and target.is_file() and 0 < target.stat().st_size <= max_bytes:
                         return True
-                    # If hardware encoder failed, try next encoder.
+                    # If hardware encoder failed to run (non-zero exit), remember so we don't probe it again.
+                    if code != 0 and encoder != "libx264":
+                        _UNAVAILABLE_HW_ENCODERS.add(encoder)
+                        encoders = [item for item in encoders if item[0] != encoder]
                 # try smaller bitrate with same encoder order
 
         except (TimeoutError, OSError, ValueError, KeyError, TypeError):
@@ -81,3 +88,27 @@ async def fit_video(source: Path, target: Path, max_bytes: int, *,
             if not target.is_file() or target.stat().st_size > max_bytes:
                 target.unlink(missing_ok=True)
     return False
+
+
+async def extract_audio_mp3(source: Path, target: Path, max_bytes: int) -> bool:
+    """Extract 128k MP3 audio track from any downloaded video file."""
+    if not source.is_file() or source.stat().st_size == 0:
+        return False
+    if source.suffix.lower() == ".mp3" and source.stat().st_size <= max_bytes:
+        if source != target:
+            source.replace(target)
+        return True
+    async with VIDEO_SLOTS:
+        try:
+            target.unlink(missing_ok=True)
+            code, _ = await _command(
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                "-i", str(source), "-vn", "-c:a", "libmp3lame", "-b:a", "128k",
+                str(target), timeout=120,
+            )
+            return code == 0 and target.is_file() and 0 < target.stat().st_size <= max_bytes
+        except (TimeoutError, OSError):
+            return False
+        finally:
+            if not target.is_file() or target.stat().st_size > max_bytes:
+                target.unlink(missing_ok=True)

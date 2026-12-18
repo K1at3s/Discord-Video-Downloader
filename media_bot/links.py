@@ -34,6 +34,7 @@ class PostLink:
     platform: str
     url: str
     post_id: str | None = None
+    spoiler: bool = False
 
 
 def _host(hostname: str, domain: str) -> bool:
@@ -54,7 +55,7 @@ def _decode_instagram_short_token(token: str) -> str | None:
 
 
 def parse_link(raw: str) -> PostLink | None:
-    raw = raw.rstrip(".,!?;:>\"'）]")
+    raw = raw.rstrip(".,!?;:>\"'）]|")
     if not is_safe_http_url(raw):
         return None
     try:
@@ -84,10 +85,12 @@ def parse_link(raw: str) -> PostLink | None:
             decoded = _decode_instagram_short_token(match.group(1))
             if decoded and decoded.startswith("highlight:"):
                 highlight_id = decoded.split(":", 1)[1]
-                return PostLink("instagram", f"https://www.instagram.com/stories/highlights/{highlight_id}/")
+                if re.fullmatch(r"\d+", highlight_id):
+                    return PostLink("instagram", f"https://www.instagram.com/stories/highlights/{highlight_id}/")
             if decoded and decoded.startswith("post:"):
                 shortcode = decoded.split(":", 1)[1]
-                return PostLink("instagram", f"https://www.instagram.com/p/{shortcode}/")
+                if re.fullmatch(r"[A-Za-z0-9_-]+", shortcode):
+                    return PostLink("instagram", f"https://www.instagram.com/p/{shortcode}/")
     elif _host(host, "tiktok.com"):
         if re.fullmatch(r"/@[^/]+/(?:video|photo)/\d+/?", path, re.IGNORECASE) or (host in {"vm.tiktok.com", "vt.tiktok.com"} and re.fullmatch(r"/[\w-]+/?", path)):
             return PostLink("tiktok", clean)
@@ -171,8 +174,10 @@ def parse_link(raw: str) -> PostLink | None:
         if re.search(r"/(?:share|embed)/[A-Za-z0-9]+", path):
             return PostLink("loom", clean)
     elif host in {"vk.com", "www.vk.com", "m.vk.com", "vkvideo.ru", "www.vkvideo.ru"}:
-        if re.search(r"video-?\d+_\d+", path) or "z=" in parts.query:
+        if re.search(r"video-?\d+_\d+", path):
             return PostLink("vk", clean)
+        if match := re.search(r"(?:^|&)z=(video-?\d+_\d+[^&]*)", parts.query):
+            return PostLink("vk", f"{clean}?z={match.group(1)}")
     elif host in {"bilibili.com", "www.bilibili.com", "m.bilibili.com", "b23.tv"}:
         if host == "b23.tv" or re.search(r"/video/(?:BV[A-Za-z0-9]+|av\d+)", path, re.IGNORECASE):
             return PostLink("bilibili", clean)
@@ -180,11 +185,17 @@ def parse_link(raw: str) -> PostLink | None:
 
 
 def find_links(text: str, limit: int = 3) -> list[PostLink]:
+    spoiler_spans = [(m.start(), m.end()) for m in re.finditer(r"\|\|.+?\|\|", text, re.DOTALL)]
     found: list[PostLink] = []
     seen: set[str] = set()
-    for raw in URL_RE.findall(text):
+    for match in URL_RE.finditer(text):
+        raw = match.group(0)
         link = parse_link(raw)
         if link and link.url not in seen:
+            pos = match.start()
+            is_spoiler = any(start < pos < end for start, end in spoiler_spans)
+            if is_spoiler:
+                link = PostLink(link.platform, link.url, link.post_id, spoiler=True)
             found.append(link)
             seen.add(link.url)
         if len(found) >= limit:

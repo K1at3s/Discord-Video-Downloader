@@ -15,7 +15,10 @@ VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".m4v"}
 COLORS = {"instagram": 0xC13584, "facebook": 0x1877F2, "reddit": 0xFF4500,
           "tiktok": 0x25F4EE, "youtube": 0xFF0033, "x": 0x20262E,
           "threads": 0x20262E, "douyin": 0x25F4EE, "weibo": 0xE6162D,
-          "streamable": 0x0F8FFA, "bluesky": 0x1083FE}
+          "streamable": 0x0F8FFA, "bluesky": 0x1083FE,
+          "pinterest": 0xE60023, "vimeo": 0x1AB7EA, "twitch": 0x9146FF,
+          "soundcloud": 0xFF5500, "tumblr": 0x35465C, "snapchat": 0xFFFC00,
+          "loom": 0x625DF5, "vk": 0x0077FF, "bilibili": 0x00A1D6}
 
 
 def upload_limit(message: object | None, configured: int) -> int:
@@ -85,11 +88,15 @@ def _quote(text: str) -> str:
 def media_gallery_view(platform: str, files: list[Path], caption: str | None,
                        source_url: str, *, part: int = 1,
                        show_missing_caption: bool = True,
-                       descriptions: list[str] | None = None) -> discord.ui.LayoutView:
+                       descriptions: list[str] | None = None,
+                       spoiler: bool = False) -> discord.ui.LayoutView:
     label = {"instagram": "Instagram", "facebook": "Facebook", "reddit": "Reddit",
              "tiktok": "TikTok", "youtube": "YouTube", "x": "X", "threads": "Threads",
              "douyin": "Douyin", "weibo": "Weibo", "streamable": "Streamable",
-             "bluesky": "Bluesky"}[platform]
+             "bluesky": "Bluesky", "pinterest": "Pinterest", "vimeo": "Vimeo",
+             "twitch": "Twitch", "soundcloud": "SoundCloud", "tumblr": "Tumblr",
+             "snapchat": "Snapchat", "loom": "Loom", "vk": "VK",
+             "bilibili": "Bilibili"}.get(platform, platform.title())
     heading = f"### {label} gönderisi" if part == 1 else f"### {label} gönderisi · {part}. bölüm"
     children: list[discord.ui.Item] = [discord.ui.TextDisplay(heading)]
     visual = [path for path in files if path.suffix.lower() != ".mp3"]
@@ -99,7 +106,7 @@ def media_gallery_view(platform: str, files: list[Path], caption: str | None,
             and "/reel/" in urlsplit(source_url).path.lower()):
         view = discord.ui.LayoutView(timeout=None)
         view.add_item(discord.ui.MediaGallery(
-            discord.MediaGalleryItem(f"attachment://{visual[0].name}")
+            discord.MediaGalleryItem(f"attachment://{visual[0].name}", spoiler=spoiler)
         ))
         details: list[discord.ui.Item] = [
             discord.ui.TextDisplay("## Instagram Reel"),
@@ -118,17 +125,18 @@ def media_gallery_view(platform: str, files: list[Path], caption: str | None,
                                    style=discord.ButtonStyle.link, url=source_url)
         details.append(discord.ui.Section(discord.ui.TextDisplay("-# " + meta), accessory=source)
                        if meta else discord.ui.ActionRow(source))
-        view.add_item(discord.ui.Container(*details, accent_color=COLORS[platform]))
+        view.add_item(discord.ui.Container(*details, accent_color=COLORS.get(platform, 0x5865F2)))
         return view
     if visual:
         children.append(discord.ui.MediaGallery(*(
             discord.MediaGalleryItem(
                 f"attachment://{path.name}",
                 description=(descriptions[index][:1024] or None) if descriptions and index < len(descriptions) else None,
+                spoiler=spoiler,
             ) for index, path in enumerate(visual)
         )))
     for path in audio:
-        children.append(discord.ui.File(f"attachment://{path.name}"))
+        children.append(discord.ui.File(f"attachment://{path.name}", spoiler=spoiler))
     story_meta = _instagram_story_meta(source_url) if platform == "instagram" else None
     if caption:
         children.append(discord.ui.Separator())
@@ -143,7 +151,7 @@ def media_gallery_view(platform: str, files: list[Path], caption: str | None,
     else:
         children.append(discord.ui.ActionRow(source))
     view = discord.ui.LayoutView(timeout=None)
-    view.add_item(discord.ui.Container(*children, accent_color=COLORS[platform]))
+    view.add_item(discord.ui.Container(*children, accent_color=COLORS.get(platform, 0x5865F2)))
     return view
 
 

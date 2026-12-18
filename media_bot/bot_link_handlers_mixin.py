@@ -178,7 +178,7 @@ class LinkHandlersMixin:
                         chunks = B.display_chunks(caption)
                         return
                 try:
-                    if wait or timeout is None:
+                    if wait:
                         caption = await caption_task
                         caption_resolved = True
                         caption_pending = False
@@ -186,6 +186,9 @@ class LinkHandlersMixin:
                         caption = await caption_task
                         caption_resolved = True
                         caption_pending = False
+                    elif timeout is None:
+                        caption_pending = True
+                        return
                     else:
                         caption = await asyncio.wait_for(asyncio.shield(caption_task), timeout=timeout)
                         caption_resolved = True
@@ -217,60 +220,65 @@ class LinkHandlersMixin:
 
             async def maybe_patch_caption() -> None:
                 nonlocal caption, caption_resolved, caption_pending, chunks, caption_included
-                if first_media_message is None or caption_included:
-                    return
-                if not caption_task.done():
-                    try:
-                        caption = await asyncio.wait_for(asyncio.shield(caption_task), timeout=10.0)
-                    except Exception:
-                        caption = None
-                elif not caption:
-                    try:
-                        caption = await caption_task
-                    except Exception:
-                        caption = None
+                try:
+                    if first_media_message is None or caption_included:
+                        return
+                    if not caption_task.done():
+                        try:
+                            caption = await asyncio.wait_for(asyncio.shield(caption_task), timeout=10.0)
+                        except Exception:
+                            caption = None
+                    elif not caption:
+                        try:
+                            caption = await caption_task
+                        except Exception:
+                            caption = None
 
-                if not caption:
-                    caption = B._extract_download_caption(folder)
+                    if not caption and folder.is_dir():
+                        caption = B._extract_download_caption(folder)
 
-                if not caption:
-                    try:
-                        await asyncio.sleep(1.5)
-                        caption = await B.fetch_caption(link, self.cookie_file)
-                    except Exception:
-                        caption = None
-                caption_resolved = True
-                caption_pending = False
-                chunks = B.display_chunks(caption)
-                if not caption or not chunks:
+                    if not caption:
+                        try:
+                            await asyncio.sleep(1.5)
+                            caption = await B.fetch_caption(link, self.cookie_file)
+                        except Exception:
+                            caption = None
+                    caption_resolved = True
+                    caption_pending = False
+                    chunks = B.display_chunks(caption)
+                    if not caption or not chunks:
+                        try:
+                            await first_media_message.edit(view=B.media_gallery_view(
+                                link.platform, first_media_batch, None, link.url, part=1,
+                                show_missing_caption=True,
+                            ))
+                            LOG.info("Caption remained unavailable for %s; updated first message", link.platform)
+                        except discord.HTTPException as exc:
+                            LOG.warning("Caption placeholder edit failed for %s: %s", link.platform, exc)
+                        return
                     try:
                         await first_media_message.edit(view=B.media_gallery_view(
-                            link.platform, first_media_batch, None, link.url, part=1,
-                            show_missing_caption=True,
-                        ))
-                        LOG.info("Caption remained unavailable for %s; updated first message", link.platform)
-                    except discord.HTTPException as exc:
-                        LOG.warning("Caption placeholder edit failed for %s: %s", link.platform, exc)
-                    return
-                try:
-                    await first_media_message.edit(view=B.media_gallery_view(
-                        link.platform, first_media_batch, chunks[0], link.url, part=1,
-                        show_missing_caption=False,
-                    ))
-                    caption_included = True
-                    LOG.info("Caption patched into first message for %s", link.platform)
-                except discord.HTTPException as exc:
-                    LOG.warning("Caption edit failed for %s: %s", link.platform, exc)
-                    return
-                for index, text_chunk in enumerate(chunks[1:], batches_sent + 1):
-                    try:
-                        await self._reply(message, view=B.media_gallery_view(
-                            link.platform, [], text_chunk, link.url, part=index,
+                            link.platform, first_media_batch, chunks[0], link.url, part=1,
                             show_missing_caption=False,
-                        ), as_reply=False)
+                        ))
+                        caption_included = True
+                        LOG.info("Caption patched into first message for %s", link.platform)
                     except discord.HTTPException as exc:
-                        LOG.warning("Caption continuation send failed for %s: %s", link.platform, exc)
-                        break
+                        LOG.warning("Caption edit failed for %s: %s", link.platform, exc)
+                        return
+                    for index, text_chunk in enumerate(chunks[1:], batches_sent + 1):
+                        try:
+                            await self._reply(message, view=B.media_gallery_view(
+                                link.platform, [], text_chunk, link.url, part=index,
+                                show_missing_caption=False,
+                            ), as_reply=False)
+                        except discord.HTTPException as exc:
+                            LOG.warning("Caption continuation send failed for %s: %s", link.platform, exc)
+                            break
+                finally:
+                    if not caption_task.done():
+                        caption_task.cancel()
+                    await asyncio.gather(caption_task, return_exceptions=True)
 
             def schedule_caption_patch() -> None:
                 nonlocal caption_patch_task
@@ -299,13 +307,15 @@ class LinkHandlersMixin:
                         "progress_uploading_group", locale,
                         count=batches_sent, files=len(sent_files) + len(batch),
                     ))
+                view_kwargs = {"spoiler": True} if getattr(link, "spoiler", False) else {}
                 view = B.media_gallery_view(
                     link.platform, batch,
                     chunks[0] if is_first and caption_resolved and chunks else None,
                     link.url, part=batches_sent,
                     show_missing_caption=show_missing,
+                    **view_kwargs,
                 )
-                sent = await self._reply(message, files=batch, view=view)
+                sent = await self._reply(message, files=batch, view=view, **view_kwargs)
                 for p in batch:
                     uploaded.add(p)
                 sent_files.extend(batch)
@@ -621,10 +631,11 @@ class LinkHandlersMixin:
                 )
                 safe_title = re.sub(r"[^\w .-]", "", track.title, flags=re.UNICODE).strip()[:90] or "parca"
                 output = Path(tmp) / f"{safe_title}.mp3"
-                file.rename(output)
-                await self._reply(message, files=[output])
+                if file != output:
+                    file = file.replace(output)
+                await self._reply(message, files=[file])
                 LOG.info("Spotify track delivered as MP3 via %s", provider)
-                return "success", [output]
+                return "success", [file]
         except DownloadError as exc:
             await self._reply(message, i18n.t("spotify_failed", locale, error=str(exc)),
                               view=B.source_button(link.url))

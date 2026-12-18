@@ -127,7 +127,10 @@ def register_commands(bot) -> None:
             return
         await interaction.response.defer()
         adapter = InteractionMessage(interaction, mentions=[kullanici] if kullanici else [])
-        await bot._reply_user_info(adapter, aralik)
+        try:
+            await bot._reply_user_info(adapter, aralik)
+        except Exception:
+            await interaction.followup.send("İşlem özeti hazırlanırken hata oluştu.", ephemeral=True)
 
     @tree.command(name=loc("cache"), description=loc("Medya ve highlight önbelleği durumu"))
     async def cache(interaction: discord.Interaction) -> None:
@@ -183,7 +186,10 @@ def register_commands(bot) -> None:
             "onay" if onay else "",
         ) if part)
         adapter = InteractionMessage(interaction, mentions=[kullanici] if kullanici else [])
-        await bot._reply_log_delete_user(adapter, argument)
+        try:
+            await bot._reply_log_delete_user(adapter, argument)
+        except Exception:
+            await interaction.followup.send("Kayıt silme işlemi sırasında hata oluştu.", ephemeral=True)
 
     @tree.command(name=loc("logtemizle"), description=loc("Tüm işlem kayıtlarını sil (yalnızca sahip)"))
     @discord.app_commands.describe(onay=loc("Silmeyi onayla"))
@@ -228,6 +234,15 @@ def register_commands(bot) -> None:
         if not (permissions and permissions.manage_guild) and interaction.user.id != bot.owner_id:
             await interaction.response.send_message(i18n.t("manage_guild_required", locale), ephemeral=True)
             return
+        if not bot._command_allowed(interaction):
+            await interaction.response.send_message(i18n.t("cooldown", locale), ephemeral=True)
+            return
+        if platform is not None and platform_acik is None:
+            await interaction.response.send_message(
+                "Platformu açmak/kapatmak için `platform_acik` seçeneğini de belirtmelisin.",
+                ephemeral=True,
+            )
+            return
         changed = (otomatik_thread is not None or youtube is not None
                    or yanitla is not None or dil is not None
                    or (platform is not None and platform_acik is not None))
@@ -261,5 +276,73 @@ def register_commands(bot) -> None:
             i18n.settings_message(settings, shown_locale, updated=changed),
             ephemeral=True,
         )
+
+    @tree.command(name=loc("mp3"), description=loc("Herhangi bir video bağlantısından MP3 ses çıkar"))
+    @discord.app_commands.describe(baglanti=loc("Desteklenen bir video veya ses bağlantısı"))
+    async def mp3(interaction: discord.Interaction, baglanti: str) -> None:
+        import tempfile
+        from pathlib import Path
+        from .discord_support import source_button, upload_limit
+        from .download import DownloadError, download_media
+        from .links import parse_link
+        from .maintenance import MAINTENANCE
+        from .video_fit import extract_audio_mp3
+        from .youtube import download_youtube
+
+        locale = i18n.locale_code(interaction)
+        if MAINTENANCE.active and interaction.user.id != bot.owner_id:
+            await interaction.response.send_message(MAINTENANCE.message, ephemeral=True)
+            return
+        if not bot._command_allowed(interaction):
+            await interaction.response.send_message(i18n.t("cooldown", locale), ephemeral=True)
+            return
+        link = parse_link(baglanti.strip())
+        if link is None:
+            await interaction.response.send_message("Desteklenen bir bağlantı bulunamadı.", ephemeral=True)
+            return
+        guild_settings = SETTINGS.get(getattr(interaction.guild, "id", 0))
+        if not guild_settings.platform_enabled(link.platform):
+            await interaction.response.send_message(
+                i18n.t("platform_disabled", locale, platform=link.platform.upper()),
+                ephemeral=True,
+            )
+            return
+        await interaction.response.defer()
+        limit_bytes = upload_limit(interaction, bot.upload_bytes)
+        try:
+            async with bot.job_slots.slot(interaction.user.id):
+                with tempfile.TemporaryDirectory(prefix="discord-mp3-") as tmp:
+                    folder = Path(tmp)
+                    if link.platform == "youtube":
+                        audio_path, _ = await download_youtube(
+                            link, folder, "mp3", limit_bytes,
+                            bot.cookie_file, bot.cobalt_url, bot.cobalt_key,
+                        )
+                    else:
+                        files, _ = await download_media(
+                            link, folder, limit_bytes,
+                            bot.cookie_file, bot.cobalt_url, bot.cobalt_key,
+                            bot.gallery_rs_path, user_id=interaction.user.id,
+                        )
+                        video_or_audio = [
+                            p for p in files
+                            if p.suffix.lower() in {".mp3", ".mp4", ".mov", ".webm", ".m4v", ".m4a"}
+                        ]
+                        if not video_or_audio:
+                            await interaction.followup.send("Bu bağlantıda ses çıkarılabilecek video/ses bulunamadı.", ephemeral=True)
+                            return
+                        audio_path = folder / f"{link.platform}_audio.mp3"
+                        if not await extract_audio_mp3(video_or_audio[0], audio_path, limit_bytes):
+                            await interaction.followup.send("MP3 ses çıkarılamadı veya dosya boyutu sınırı aşıyor.", ephemeral=True)
+                            return
+                    with audio_path.open("rb") as fh:
+                        await interaction.followup.send(
+                            file=discord.File(fh, filename=audio_path.name),
+                            view=source_button(link.url),
+                        )
+        except (DownloadError, ValueError) as exc:
+            await interaction.followup.send(f"MP3 alınamadı: {str(exc)[:300]}", ephemeral=True)
+        except Exception:
+            await interaction.followup.send("MP3 çıkarılırken beklenmeyen bir hata oluştu.", ephemeral=True)
 
     bot.tree = tree
