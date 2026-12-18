@@ -37,20 +37,25 @@ async def main() -> None:
         if arg.startswith("--platform="):
             only = arg.split("=", 1)[1].strip().lower()
     samples = urls or SAMPLES
-    for url in samples:
-        link = parse_link(url)
-        if link is None:
-            print("SKIP unparsable", url)
-            continue
-        if only and link.platform != only:
-            continue
-        folder = Path(tempfile.mkdtemp(prefix="smoke-"))
-        try:
-            files, provider = await download_media(link, folder, 200 * 1024 * 1024)
-            total = sum(f.stat().st_size for f in files)
-            print("OK", link.platform, provider, len(files), total, url)
-        except Exception as exc:
-            print("FAIL", link.platform, type(exc).__name__, str(exc)[:160], url)
+    from media_bot.http import close_shared_clients
+
+    try:
+        for url in samples:
+            link = parse_link(url)
+            if link is None:
+                print("SKIP unparsable", url)
+                continue
+            if only and link.platform != only:
+                continue
+            with tempfile.TemporaryDirectory(prefix="smoke-") as tmp:
+                try:
+                    files, provider = await download_media(link, Path(tmp), 200 * 1024 * 1024)
+                    total = sum(f.stat().st_size for f in files)
+                    print("OK", link.platform, provider, len(files), total, url)
+                except Exception as exc:
+                    print("FAIL", link.platform, type(exc).__name__, str(exc)[:160], url)
+    finally:
+        await close_shared_clients()
 
 
 if __name__ == "__main__":

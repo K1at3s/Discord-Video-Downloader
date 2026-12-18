@@ -17,13 +17,16 @@ import httpx
 from . import provider_memory
 from .circuit_breaker import BREAKERS, is_permanent_error, provider_fault
 from .cobalt import download_cobalt
+from .cookiefile import netscape_jar
 from .direct_providers import _stream, allowed_media_url
+from .disk import LowDiskError, ensure_free_disk
 from .download import DownloadError, _run
 from .http import shared_client
 from .links import PostLink
 from .media_cache import MEDIA_CACHE
 from .provider_metrics import METRICS
 from .race import first_success
+from .safety import ensure_public_url
 from .video_fit import fit_video
 
 LOG = logging.getLogger(__name__)
@@ -251,7 +254,9 @@ async def _stream_convert1s(client: httpx.AsyncClient, url: str, declared_host: 
         if (parts.scheme != "https" or parts.username or parts.password
                 or parts.port not in {None, 443} or (parts.hostname or "").lower() != first_host):
             return False
-        async with client.stream("GET", url) as response:
+        if not await ensure_public_url(url):
+            return False
+        async with client.stream("GET", url, follow_redirects=False) as response:
             if response.is_redirect:
                 location = response.headers.get("location")
                 if not location:
@@ -299,7 +304,13 @@ async def _convert1s(link: PostLink, folder: Path, choice: str, upload_limit: in
             start = response.json()
             status_url = start.get("statusUrl")
             declared = str(start.get("domain") or "")
-            if not isinstance(status_url, str) or not _convert1s_host_ok(urlsplit(status_url).hostname or "", declared):
+            if not isinstance(status_url, str):
+                return 0, "uygun kalite bulunamadı"
+            sp = urlsplit(status_url)
+            if (sp.scheme != "https" or sp.username or sp.password
+                    or sp.port not in {None, 443}
+                    or not _convert1s_host_ok(sp.hostname or "", declared)
+                    or not await ensure_public_url(status_url)):
                 return 0, "uygun kalite bulunamadı"
             download_url = ""
             for _ in range(25):
@@ -318,7 +329,8 @@ async def _convert1s(link: PostLink, folder: Path, choice: str, upload_limit: in
                     return 0, str(state.get("error") or "medya bulunamadı")[:180]
             if not download_url:
                 return 0, "zaman aşımı"
-            ext = Path(urlsplit(download_url).path).suffix.lower().lstrip(".") or ("mp3" if choice == "mp3" else "mp4")
+            raw_ext = Path(urlsplit(download_url).path).suffix.lower().lstrip(".")
+            ext = raw_ext if raw_ext in {"mp3", "mp4", "m4a", "webm", "mkv", "mov"} else ("mp3" if choice == "mp3" else "mp4")
             source = folder / f"source.{ext}"
             if not await _stream_convert1s(client, download_url, declared, source, download_ceiling):
                 return 0, "medya alınamadı"
@@ -343,7 +355,9 @@ async def _yt_dlp(link: PostLink, folder: Path, choice: str, upload_limit: int,
     if os.getenv("YTDLP_REMOTE_EJS", "0") == "1":
         base.extend(("--remote-components", "ejs:github"))
     if cookie_file:
-        base.extend(("--cookies", str(cookie_file)))
+        jar = netscape_jar(cookie_file)
+        if jar:
+            base.extend(("--cookies", str(jar)))
     if choice == "mp3":
         audio_args = ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "128K"]
         last = (1, "ses alınamadı")
@@ -452,11 +466,16 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
         raise ValueError("Geçersiz YouTube seçeneği")
     upload_limit = max_bytes
     download_ceiling = min(max(upload_limit * 4, upload_limit + 40 * 1024 * 1024), 250 * 1024 * 1024)
+    try:
+        ensure_free_disk(folder)
+    except LowDiskError as exc:
+        raise DownloadError(str(exc)) from exc
     effective = suggest_choice(choice, upload_limit)
     if effective != choice:
         LOG.info("YouTube kalite ön tahmini: %sp -> %sp (limit ~%d MB)", choice, effective, upload_limit // (1024 * 1024))
     choice = effective
     cache_variant = f"{choice}|{upload_limit}"
+    sf_key: str | None = None
     if MEDIA_CACHE.enabled:
         cached = await asyncio.to_thread(MEDIA_CACHE.get, "youtube", link.url, bool(cookie_file), cache_variant)
         if cached:
@@ -466,6 +485,23 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
                 await asyncio.to_thread(METRICS.record_winner, "youtube", f"{cached.provider}-cache")
                 LOG.info("YouTube %s served from media cache via %s", choice, cached.provider)
                 return usable[0], cached.provider
+        if hasattr(MEDIA_CACHE, "singleflight_start"):
+            leader, fut = await MEDIA_CACHE.singleflight_start("youtube", link.url, bool(cookie_file), cache_variant)
+            if not leader:
+                try:
+                    await asyncio.wait_for(asyncio.shield(fut), timeout=160)
+                except Exception:
+                    pass
+                cached = await asyncio.to_thread(MEDIA_CACHE.get, "youtube", link.url, bool(cookie_file), cache_variant)
+                if cached:
+                    copied = await asyncio.to_thread(MEDIA_CACHE.copy_to, cached, folder)
+                    usable = [p for p in copied if p.is_file() and 0 < p.stat().st_size <= upload_limit]
+                    if usable:
+                        await asyncio.to_thread(METRICS.record_winner, "youtube", f"{cached.provider}-cache")
+                        LOG.info("YouTube %s served from singleflight cache via %s", choice, cached.provider)
+                        return usable[0], cached.provider
+            else:
+                sf_key = MEDIA_CACHE._key("youtube", link.url, bool(cookie_file), cache_variant)
     providers = ["cobalt", "gendownload"] if cobalt_url else ["gendownload"]
     providers += ["convert1s", "yt-dlp"]
     failures = []
@@ -496,7 +532,10 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
                     timeout=45,
                 )
             else:
-                count, error = await _yt_dlp(link, target, choice, upload_limit, download_ceiling, cookie_file)
+                count, error = await asyncio.wait_for(
+                    _yt_dlp(link, target, choice, upload_limit, download_ceiling, cookie_file),
+                    timeout=150,
+                )
             selected = await _pick_uploadable(target, choice, upload_limit, download_ceiling)
             if selected:
                 BREAKERS.success(name, "youtube")
@@ -545,10 +584,22 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
         provider_memory.hedge_seconds, 5.0 if choice == "mp3" else 8.0,
         platform="youtube", provider=preferred,
     )
-    result = await first_success(ordered, attempt, priority=preferred, grace=grace)
-    if result is not None:
-        provider_memory.remember(key, result[1])
-        await asyncio.to_thread(METRICS.record_winner, "youtube", result[1], choice)
-        return result
-    provider_memory.forget(key)
-    raise DownloadError("Seçilen format alınamadı. " + "; ".join(failures)[:400])
+    try:
+        result = await first_success(ordered, attempt, priority=preferred, grace=grace)
+        if result is not None:
+            if sf_key is not None:
+                await MEDIA_CACHE.singleflight_finish(sf_key, result[1])
+                sf_key = None
+            provider_memory.remember(key, result[1])
+            await asyncio.to_thread(METRICS.record_winner, "youtube", result[1], choice)
+            return result
+        if sf_key is not None:
+            await MEDIA_CACHE.singleflight_finish(sf_key, None)
+            sf_key = None
+        provider_memory.forget(key)
+        raise DownloadError("Seçilen format alınamadı. " + "; ".join(failures)[:400])
+    except BaseException as exc:
+        if sf_key is not None:
+            await MEDIA_CACHE.singleflight_finish(sf_key, None, exc if isinstance(exc, Exception) else None)
+            sf_key = None
+        raise

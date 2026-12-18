@@ -136,9 +136,19 @@ class TokenBucket:
         now = now if now is not None else time.time()
         with self._lock:
             self._trim(now)
-            while len(self._events) < self.capacity:
-                self._events.append(now)
-                self._persist_add(now)
+            needed = max(0, self.capacity - len(self._events))
+            if needed:
+                self._events.extend([now] * needed)
+                if self.db_path is not None:
+                    try:
+                        with closing(self._connect()) as db, db:
+                            db.executemany(
+                                "INSERT INTO highlight_bucket_events(ts) VALUES (?)",
+                                [(now,)] * needed,
+                            )
+                            db.execute("DELETE FROM highlight_bucket_events WHERE ts <= ?", (time.time() - self.period,))
+                    except (OSError, sqlite3.Error) as exc:
+                        LOG.warning("Highlight bucket persist failed: %s", exc)
             return max(0.0, self._events[0] + self.period - now)
 
     def remaining(self, now: float | None = None) -> int:
@@ -274,6 +284,8 @@ class HighlightCache:
         self._lock = asyncio.Lock()
 
     def _dir(self, hid: str) -> Path:
+        if not isinstance(hid, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", hid):
+            raise ValueError(f"Invalid highlight id: {hid!r}")
         return self.root / hid
 
     def _meta_path(self, hid: str) -> Path:

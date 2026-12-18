@@ -19,9 +19,13 @@ def open_db(path: Path | str, timeout: float = 5) -> sqlite3.Connection:
     """
     db = sqlite3.connect(path, timeout=timeout)
     try:
-        db.execute("PRAGMA busy_timeout=5000")
+        busy_ms = int(max(1.0, float(timeout)) * 1000)
+        db.execute(f"PRAGMA busy_timeout={busy_ms}")
         db.execute("PRAGMA synchronous=NORMAL")
-        db.execute("PRAGMA journal_mode=WAL")
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            pass
     except sqlite3.Error:
         db.close()
         raise

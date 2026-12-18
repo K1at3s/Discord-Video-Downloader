@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -13,6 +14,7 @@ LOG = logging.getLogger(__name__)
 
 class _Handler(BaseHTTPRequestHandler):
     server: HealthServer
+    timeout = 10
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
@@ -26,7 +28,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _serve_health(self) -> None:
         try:
-            payload = self.server.payload()
+            payload = self.server.get_health()
             status = 200
         except Exception as exc:
             LOG.warning("Health payload failed: %s", exc)
@@ -41,12 +43,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _serve_metrics(self) -> None:
-        metrics = self.server.metrics_payload
-        if metrics is None:
+        if self.server.metrics_payload is None:
             self.send_error(404)
             return
         try:
-            body = metrics().encode("utf-8")
+            body = self.server.get_metrics().encode("utf-8")
             status = 200
         except Exception as exc:
             LOG.warning("Metrics payload failed: %s", exc)
@@ -67,20 +68,49 @@ class HealthServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address: tuple[str, int], payload: Callable[[], dict],
-                 metrics_payload: Callable[[], str] | None = None):
+                 metrics_payload: Callable[[], str] | None = None,
+                 cache_ttl: float = 0.0):
         super().__init__(address, _Handler)
         self.payload = payload
         self.metrics_payload = metrics_payload
+        self._cache_ttl = max(0.0, float(cache_ttl))
+        self._cache_lock = threading.Lock()
+        self._health_cache: tuple[float, dict] | None = None
+        self._metrics_cache: tuple[float, str] | None = None
+
+    def get_health(self) -> dict:
+        if self._cache_ttl <= 0:
+            return self.payload()
+        now = time.monotonic()
+        with self._cache_lock:
+            if self._health_cache and now - self._health_cache[0] < self._cache_ttl:
+                return self._health_cache[1]
+            data = self.payload()
+            self._health_cache = (now, data)
+            return data
+
+    def get_metrics(self) -> str:
+        assert self.metrics_payload is not None
+        if self._cache_ttl <= 0:
+            return self.metrics_payload()
+        now = time.monotonic()
+        with self._cache_lock:
+            if self._metrics_cache and now - self._metrics_cache[0] < self._cache_ttl:
+                return self._metrics_cache[1]
+            data = self.metrics_payload()
+            self._metrics_cache = (now, data)
+            return data
 
 
 def start_health_server(host: str, port: int,
                         payload: Callable[[], dict],
-                        metrics_payload: Callable[[], str] | None = None) -> HealthServer | None:
+                        metrics_payload: Callable[[], str] | None = None,
+                        *, cache_ttl: float = 0.0) -> HealthServer | None:
     """Bind and serve in a daemon thread; ``port <= 0`` disables the endpoint."""
     if port <= 0:
         return None
     try:
-        server = HealthServer((host, port), payload, metrics_payload=metrics_payload)
+        server = HealthServer((host, port), payload, metrics_payload=metrics_payload, cache_ttl=cache_ttl)
     except OSError as exc:
         LOG.warning("Health endpoint could not bind %s:%s: %s", host, port, exc)
         return None

@@ -220,7 +220,8 @@ class AdminCommandsMixin:
                 if index + 1 >= len(tokens):
                     await self._reply(message, usage)
                     return
-                changes["youtube_quality"] = tokens[index + 1]
+                q_val = tokens[index + 1].lower()
+                changes["youtube_quality"] = "sor" if q_val == "ask" else q_val
                 index += 2
             elif token in {"yanit", "yanıt", "yanitla", "reply", "cevapla"}:
                 if index + 1 >= len(tokens):
@@ -261,7 +262,7 @@ class AdminCommandsMixin:
                 platform = tokens[index + 1].lower()
                 value = tokens[index + 2].lower()
                 current = SETTINGS.get(guild.id)
-                disabled = set(current.disabled_platforms)
+                disabled = set(changes.get("disabled_platforms", current.disabled_platforms))
                 if value in {"ac", "aç", "on", "1", "evet", "enable", "enabled"}:
                     disabled.discard(platform)
                 elif value in {"kapat", "off", "0", "hayir", "hayır", "disable", "disabled"}:

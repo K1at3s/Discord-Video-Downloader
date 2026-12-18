@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from datetime import timedelta, timezone
 from pathlib import Path
@@ -21,6 +22,7 @@ RULE = "#292d32"
 MONTHS = ("Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara")
 
 
+@functools.lru_cache(maxsize=32)
 def _font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = ([r"C:\Windows\Fonts\segoeuib.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
                   if bold else [r"C:\Windows\Fonts\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"])
@@ -108,7 +110,8 @@ def render_reddit_cards(post: RedditPost, folder: Path,
 
     page_specs: list[tuple[bool, list[tuple[str, int]]]] = []
     cursor = 0
-    while cursor < len(body_lines) or not page_specs:
+    max_pages = 10
+    while (cursor < len(body_lines) or not page_specs) and len(page_specs) < max_pages:
         first_page = not page_specs
         y = 191 + (len(title_lines) * 60 + 30 if first_page else 0)
         current: list[tuple[str, int]] = []
@@ -120,6 +123,9 @@ def render_reddit_cards(post: RedditPost, folder: Path,
             y += gap + 55
             cursor += 1
         page_specs.append((first_page, current))
+    if cursor < len(body_lines) and page_specs and page_specs[-1][1]:
+        last_line, last_gap = page_specs[-1][1][-1]
+        page_specs[-1][1][-1] = (last_line.rstrip("…") + "…", last_gap)
 
     paths: list[Path] = []
     for index, (first_page, lines) in enumerate(page_specs, 1):

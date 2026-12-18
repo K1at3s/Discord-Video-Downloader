@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import shutil
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +35,7 @@ class MediaCache:
         self.max_bytes = max_bytes
         self._inflight: dict[str, asyncio.Future] = {}
         self._lock = asyncio.Lock()
+        self._fs_lock = threading.Lock()
         self._enabled = root is not None
         self.hits = 0
         self.misses = 0
@@ -100,54 +102,57 @@ class MediaCache:
         key = self._key(platform, url, cookie, variant)
         base = self._dir(key)
         meta_path = base / "meta.json"
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            self.misses += 1
-            return None
-        created = float(meta.get("created_at", 0))
-        if time.time() - created > self.ttl:
-            shutil.rmtree(base, ignore_errors=True)
-            self.misses += 1
-            return None
-        provider = str(meta.get("provider") or "cache")
-        files = [str(f) for f in meta.get("files", []) if isinstance(f, str)]
-        resolved = [name for name in files if (base / name).is_file()]
-        if not resolved:
-            shutil.rmtree(base, ignore_errors=True)
-            self.misses += 1
-            return None
-        self.hits += 1
-        return CacheEntry(path=base, files=resolved, provider=provider, created_at=created)
+        with self._fs_lock:
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                self.misses += 1
+                return None
+            created = float(meta.get("created_at", 0))
+            if time.time() - created > self.ttl:
+                shutil.rmtree(base, ignore_errors=True)
+                self.misses += 1
+                return None
+            provider = str(meta.get("provider") or "cache")
+            files = [str(f) for f in meta.get("files", []) if isinstance(f, str)]
+            resolved = [name for name in files if Path(name).name == name and (base / name).is_file()]
+            if not resolved:
+                shutil.rmtree(base, ignore_errors=True)
+                self.misses += 1
+                return None
+            self.hits += 1
+            return CacheEntry(path=base, files=resolved, provider=provider, created_at=created)
 
     def put(self, platform: str, url: str, cookie: bool, provider: str, source_files: list[Path], variant: str = "") -> CacheEntry | None:
         if not self.enabled or not source_files:
             return None
         key = self._key(platform, url, cookie, variant)
         base = self._dir(key)
-        try:
-            self.cleanup()
-            if base.exists():
-                shutil.rmtree(base, ignore_errors=True)
-            base.mkdir(parents=True, exist_ok=True)
-            names: list[str] = []
-            for src in sorted(source_files):
-                if not src.is_file() or src.suffix.lower() not in MEDIA_SUFFIXES:
-                    continue
-                dest = base / src.name
-                shutil.copy2(src, dest)
-                names.append(src.name)
-            if not names:
-                shutil.rmtree(base, ignore_errors=True)
+        with self._fs_lock:
+            try:
+                if base.exists():
+                    shutil.rmtree(base, ignore_errors=True)
+                base.mkdir(parents=True, exist_ok=True)
+                names: list[str] = []
+                for src in sorted(source_files):
+                    if not src.is_file() or src.suffix.lower() not in MEDIA_SUFFIXES:
+                        continue
+                    dest = base / src.name
+                    shutil.copy2(src, dest)
+                    names.append(src.name)
+                if not names:
+                    shutil.rmtree(base, ignore_errors=True)
+                    return None
+                meta = {"created_at": time.time(), "files": names, "provider": provider}
+                tmp_meta = base / "meta.json.tmp"
+                tmp_meta.write_text(json.dumps(meta), encoding="utf-8")
+                tmp_meta.replace(base / "meta.json")
+                self.stores += 1
+                self.cleanup()
+                return CacheEntry(path=base, files=names, provider=provider, created_at=meta["created_at"])
+            except OSError as exc:
+                LOG.warning("Media cache write failed: %s", exc)
                 return None
-            meta = {"created_at": time.time(), "files": names, "provider": provider}
-            (base / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-            self.stores += 1
-            self.cleanup()
-            return CacheEntry(path=base, files=names, provider=provider, created_at=meta["created_at"])
-        except OSError as exc:
-            LOG.warning("Media cache write failed: %s", exc)
-            return None
 
     def stats(self) -> dict:
         lookups = self.hits + self.misses

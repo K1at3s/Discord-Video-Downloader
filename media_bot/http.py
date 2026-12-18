@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 
 _CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, httpx.AsyncClient]] = weakref.WeakKeyDictionary()
+_MAX_CLIENTS = 64
 
 
 def _timeout_key(timeout: Any) -> tuple:
@@ -40,8 +41,11 @@ def _cookies_key(cookies: Any) -> tuple:
 def _transport_key(transport: Any) -> tuple:
     if transport is None:
         return ()
-    return (type(transport).__name__, getattr(transport, "_retries", None),
-            getattr(transport, "_verify", None), getattr(transport, "_proxy", None))
+    pool = getattr(transport, "_pool", None)
+    retries = getattr(pool, "_retries", getattr(transport, "_retries", None))
+    proxy = getattr(pool, "_proxy_url", getattr(transport, "_proxy", None))
+    return (type(transport).__name__, retries,
+            getattr(transport, "_verify", None), str(proxy) if proxy is not None else None)
 
 
 def _signature(*, timeout: Any, follow_redirects: bool, headers: Mapping[str, str] | None,
@@ -71,16 +75,45 @@ def _bucket() -> dict[str, httpx.AsyncClient]:
 async def shared_client(*, timeout: Any = 5.0, follow_redirects: bool = False,
                         headers: Mapping[str, str] | None = None, cookies: Any = None,
                         trust_env: bool = True, transport: Any = None,
+                        retries: int | None = None, isolated_cookies: bool = False,
                         **kwargs: Any) -> AsyncIterator[httpx.AsyncClient]:
-    """Yield a cached client; the client is closed by :func:`close_shared_clients`."""
+    """Yield a cached client; the client is closed by :func:`close_shared_clients`.
+
+    When ``isolated_cookies=True``, yields a short-lived client with its own
+    cookie jar so concurrent CSRF/session form flows never clobber each other.
+    """
+    if isolated_cookies:
+        actual_transport = transport
+        if actual_transport is None and retries is not None:
+            actual_transport = httpx.AsyncHTTPTransport(retries=int(retries))
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=follow_redirects,
+                                     headers=headers, cookies=cookies, trust_env=trust_env,
+                                     transport=actual_transport, **kwargs) as fresh:
+            yield fresh
+        return
+    if retries is not None and transport is None:
+        kwargs_key = {**kwargs, "_retries": int(retries)}
+    else:
+        kwargs_key = kwargs
     key = _signature(timeout=timeout, follow_redirects=follow_redirects, headers=headers,
-                     cookies=cookies, trust_env=trust_env, transport=transport, kwargs=kwargs)
+                     cookies=cookies, trust_env=trust_env, transport=transport, kwargs=kwargs_key)
     clients = _bucket()
     client = clients.get(key)
     if client is None or client.is_closed:
+        if len(clients) >= _MAX_CLIENTS:
+            oldest_key = next(iter(clients))
+            oldest = clients.pop(oldest_key, None)
+            if oldest is not None and not oldest.is_closed:
+                try:
+                    await oldest.aclose()
+                except Exception:
+                    pass
+        actual_transport = transport
+        if actual_transport is None and retries is not None:
+            actual_transport = httpx.AsyncHTTPTransport(retries=int(retries))
         client = httpx.AsyncClient(timeout=timeout, follow_redirects=follow_redirects,
                                    headers=headers, cookies=cookies, trust_env=trust_env,
-                                   transport=transport, **kwargs)
+                                   transport=actual_transport, **kwargs)
         clients[key] = client
     yield client
 

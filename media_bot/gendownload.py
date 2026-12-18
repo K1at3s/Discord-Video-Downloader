@@ -18,7 +18,7 @@ def media_options(data: dict, max_bytes: int) -> tuple[list[tuple[str, str]], li
     """Return image URLs and video quality options, without audio-only formats."""
     images: list[tuple[str, str]] = []
     videos: list[str] = []
-    for item in (data.get("formats") or [])[:MAX_MEDIA_ITEMS * 2]:
+    for item in (data.get("formats") or [])[:200]:
         if not isinstance(item, dict):
             continue
         url = item.get("url")
@@ -31,18 +31,20 @@ def media_options(data: dict, max_bytes: int) -> tuple[list[tuple[str, str]], li
         if isinstance(size, (int, float)) and size > max_bytes:
             continue
         kind = item.get("type")
-        if kind == "image" and item.get("ext") in {"jpg", "jpeg", "png", "webp"}:
+        if kind == "image" and item.get("ext") in {"jpg", "jpeg", "png", "webp"} and len(images) < MAX_MEDIA_ITEMS:
             images.append((url, item["ext"]))
-        elif kind == "video" and item.get("ext") == "mp4":
+        elif kind == "video" and item.get("ext") == "mp4" and len(videos) < 4:
             videos.append(url)
-    return images[:MAX_MEDIA_ITEMS], videos[:4]
+        if len(images) >= MAX_MEDIA_ITEMS and len(videos) >= 4:
+            break
+    return images, videos
 
 
 async def download_gendownload(link: PostLink, folder: Path, max_bytes: int) -> tuple[int, str]:
     for attempt in range(2):
         try:
             async with shared_client(timeout=httpx.Timeout(30, connect=5), follow_redirects=False,
-                                         trust_env=False, transport=httpx.AsyncHTTPTransport(retries=3)) as client:
+                                         trust_env=False, retries=3) as client:
                 response = await client.post("https://gendownload.com/api/extract", json={"url": link.url})
                 response.raise_for_status()
                 images, videos = media_options(response.json(), max_bytes)
@@ -59,8 +61,9 @@ async def download_gendownload(link: PostLink, folder: Path, max_bytes: int) -> 
                 else:
                     semaphore = asyncio.Semaphore(4)
 
-                    async def limited_fetch(index: int, url: str, extension: str) -> bool:
-                        async with semaphore:
+                    async def limited_fetch(index: int, url: str, extension: str,
+                                            sem: asyncio.Semaphore = semaphore) -> bool:
+                        async with sem:
                             return await fetch_image(index, url, extension)
 
                     results = await asyncio.gather(*(limited_fetch(*item) for item in items),

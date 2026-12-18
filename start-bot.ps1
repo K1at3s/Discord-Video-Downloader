@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $projectPath = $PSScriptRoot
 $pythonPath = Join-Path $projectPath '.venv\Scripts\python.exe'
 $envPath = Join-Path $projectPath '.env'
@@ -22,7 +22,7 @@ if ($cobaltLine -and $cobaltLine -match '^COBALT_API_URL=http://127\.0\.0\.1:900
         & (Join-Path $projectPath 'start-cobalt.ps1')
     } catch {
         Write-Warning "Cobalt başlatılamadı; bot diğer sağlayıcılarla devam edecek: $($_.Exception.Message)"
-        $env:COBALT_API_URL = ''
+        $env:DISABLE_COBALT = '1'
     }
 }
 

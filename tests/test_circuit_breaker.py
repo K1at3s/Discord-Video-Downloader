@@ -69,18 +69,21 @@ class CircuitBreakerTests(unittest.TestCase):
 
     def test_permanent_error_classification(self):
         for error in (
-            "HTTP Error 400: Bad Request", "HTTP 401", "403 Forbidden",
-            "404 Not Found", "429 Too Many Requests", "301 Moved Permanently",
+            "HTTP Error 400: Bad Request",
+            "429 Too Many Requests", "301 Moved Permanently",
             "unsupported platform",
             httpx.HTTPStatusError("bad", request=httpx.Request("GET", "https://x"),
-                                  response=httpx.Response(404)),
+                                  response=httpx.Response(429)),
             SimpleNamespace(response=SimpleNamespace(status_code=400)),
         ):
             with self.subTest(error=repr(error)):
                 self.assertTrue(is_permanent_error(error))
         for error in (
             None, "timed out", "HTTP Error 503", "login required",
+            "HTTP 401", "403 Forbidden", "404 Not Found",
             "This post is private", "no usable media",
+            httpx.HTTPStatusError("bad", request=httpx.Request("GET", "https://x"),
+                                  response=httpx.Response(404)),
             httpx.HTTPStatusError("bad", request=httpx.Request("GET", "https://x"),
                                   response=httpx.Response(503)),
         ):

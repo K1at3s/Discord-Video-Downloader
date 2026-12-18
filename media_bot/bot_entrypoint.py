@@ -35,7 +35,8 @@ def main() -> None:
         cookie_file = Path(cookie_raw).resolve() if cookie_raw else None
         if cookie_file and not cookie_file.is_file():
             raise ValueError("COOKIE_FILE mevcut bir dosyayı göstermeli")
-        cobalt_url = os.getenv("COBALT_API_URL", "").strip() or None
+        cobalt_disabled = os.getenv("DISABLE_COBALT", "").strip().lower() in {"1", "true", "yes", "on"}
+        cobalt_url = None if cobalt_disabled else (os.getenv("COBALT_API_URL", "").strip() or None)
         if cobalt_url:
             parsed = urlsplit(cobalt_url)
             if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in {"", "/"}:

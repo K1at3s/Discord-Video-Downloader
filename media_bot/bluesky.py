@@ -176,34 +176,43 @@ async def download_bluesky_media(post: BlueskyPost, folder: Path, max_bytes: int
 
         image_tasks = [asyncio.create_task(fetch_image(index, url))
                        for index, (kind, url) in indexed if kind == "image"]
-        for index, (kind, url) in indexed:
-            if kind == "video" and _video_url(url):
-                output = folder / f"bluesky_{index}.mp4"
-                async with VIDEO_SLOTS:
-                    candidates = [url]
-                    while candidates:
-                        candidate = candidates.pop(0)
-                        try:
-                            code, _ = await _run(
-                                ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", candidate,
-                                 "-c", "copy", "-movflags", "+faststart", str(output)],
-                                timeout=120, folder=folder, max_total_bytes=max_bytes,
-                            )
-                            if code == 0 and output.is_file() and 0 < output.stat().st_size <= max_bytes:
-                                results[index] = output
-                                break
-                        finally:
-                            if index not in results:
-                                output.unlink(missing_ok=True)
-                        if not candidates and candidate == url:
+        try:
+            for index, (kind, url) in indexed:
+                if kind == "video" and _video_url(url):
+                    output = folder / f"bluesky_{index}.mp4"
+                    async with VIDEO_SLOTS:
+                        candidates = [url]
+                        while candidates:
+                            candidate = candidates.pop(0)
                             try:
-                                response = await client.get(url)
-                                response.raise_for_status()
-                                variants = _variants(url, response.text[:100_000])
-                                candidates = variants[1:] if len(variants) > 1 else variants
-                            except httpx.HTTPError:
-                                pass
-        await asyncio.gather(*image_tasks)
+                                code, _ = await _run(
+                                    ["ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                                     "-protocol_whitelist", "https,tls,tcp,crypto",
+                                     "-i", candidate,
+                                     "-c", "copy", "-movflags", "+faststart", str(output)],
+                                    timeout=120, folder=folder, max_total_bytes=max_bytes * max(1, len(post.media)),
+                                )
+                                if code == 0 and output.is_file() and 0 < output.stat().st_size <= max_bytes:
+                                    results[index] = output
+                                    break
+                            finally:
+                                if index not in results:
+                                    output.unlink(missing_ok=True)
+                            if not candidates and candidate == url:
+                                try:
+                                    response = await client.get(url)
+                                    response.raise_for_status()
+                                    variants = _variants(url, response.text[:100_000])
+                                    candidates = variants[1:] if len(variants) > 1 else variants
+                                except httpx.HTTPError:
+                                    pass
+            await asyncio.gather(*image_tasks)
+        except BaseException:
+            for task in image_tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*image_tasks, return_exceptions=True)
+            raise
     files = [results[index] for index, _ in indexed if index in results]
     if len(files) != len(post.media):
         for file in files:

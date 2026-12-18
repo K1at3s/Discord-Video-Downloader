@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -94,12 +95,13 @@ async def reddit_adult_status(post: RedditPost | None) -> bool | None:
                             break
                 except (httpx.HTTPError, ValueError, TypeError, AttributeError):
                     pass
-        try:
-            response = await client.get(f"https://www.reddit.com/r/{post.subreddit}/about.json")
-            response.raise_for_status()
-            adult = response.json().get("data", {}).get("over18")
-            if isinstance(adult, bool):
-                return adult or post.over_18 is True
-        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
-            pass
+        if post.subreddit and re.fullmatch(r"[A-Za-z0-9_]+", post.subreddit):
+            try:
+                response = await client.get(f"https://www.reddit.com/r/{post.subreddit}/about.json")
+                response.raise_for_status()
+                adult = response.json().get("data", {}).get("over18")
+                if isinstance(adult, bool):
+                    return adult or post.over_18 is True
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+                pass
     return post.over_18

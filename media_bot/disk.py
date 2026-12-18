@@ -35,11 +35,26 @@ def free_mb(path: Path) -> int | None:
 
 def disk_status(path: Path, *, minimum_mb: int | None = None) -> dict[str, int | bool | None]:
     minimum = min_free_mb() if minimum_mb is None else max(0, int(minimum_mb))
-    free = free_mb(path)
+    probe = Path(path)
+    free_bytes: int | None = None
+    total_bytes: int | None = None
+    try:
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        usage = shutil.disk_usage(probe)
+        free_bytes = int(usage.free)
+        total_bytes = int(usage.total)
+    except OSError:
+        pass
+    free = int(free_bytes // (1024 * 1024)) if free_bytes is not None else None
+    low = free is not None and minimum > 0 and free < minimum
     return {
+        "ok": free is not None and not low,
         "free_mb": free,
+        "free_bytes": free_bytes,
+        "total_bytes": total_bytes,
         "min_free_mb": minimum,
-        "low": free is not None and minimum > 0 and free < minimum,
+        "low": low,
     }
 
 

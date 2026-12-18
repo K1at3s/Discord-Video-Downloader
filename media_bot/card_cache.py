@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import shutil
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +33,7 @@ class CardCache:
         self.root = root
         self.ttl = ttl
         self.max_bytes = max_bytes
+        self._fs_lock = threading.Lock()
         self._enabled = root is not None
         self.hits = 0
         self.misses = 0
@@ -97,55 +99,58 @@ class CardCache:
         if not self.enabled:
             return None
         base = self._dir(self._key(platform, key, variant))
-        try:
-            meta = json.loads((base / "meta.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            self.misses += 1
-            return None
-        created = float(meta.get("created_at", 0))
-        if time.time() - created > self.ttl:
-            shutil.rmtree(base, ignore_errors=True)
-            self.misses += 1
-            return None
-        files = [str(name) for name in meta.get("files", []) if isinstance(name, str)]
-        resolved = [name for name in files if (base / name).is_file()]
-        if not resolved:
-            shutil.rmtree(base, ignore_errors=True)
-            self.misses += 1
-            return None
-        self.hits += 1
-        return CardEntry(path=base, files=resolved, created_at=created)
+        with self._fs_lock:
+            try:
+                meta = json.loads((base / "meta.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                self.misses += 1
+                return None
+            created = float(meta.get("created_at", 0))
+            if time.time() - created > self.ttl:
+                shutil.rmtree(base, ignore_errors=True)
+                self.misses += 1
+                return None
+            files = [str(name) for name in meta.get("files", []) if isinstance(name, str)]
+            resolved = [name for name in files if Path(name).name == name and (base / name).is_file()]
+            if not resolved:
+                shutil.rmtree(base, ignore_errors=True)
+                self.misses += 1
+                return None
+            self.hits += 1
+            return CardEntry(path=base, files=resolved, created_at=created)
 
     def put(self, platform: str, key: str, source_files: list[Path],
             variant: str = "") -> CardEntry | None:
         if not self.enabled or not source_files:
             return None
         base = self._dir(self._key(platform, key, variant))
-        try:
-            self.cleanup()
-            if base.exists():
-                shutil.rmtree(base, ignore_errors=True)
-            base.mkdir(parents=True, exist_ok=True)
-            names: list[str] = []
-            for source in sorted(source_files):
-                if not source.is_file() or source.suffix.lower() not in CARD_SUFFIXES:
-                    continue
-                destination = base / source.name
-                shutil.copy2(source, destination)
-                names.append(source.name)
-            if not names:
-                shutil.rmtree(base, ignore_errors=True)
+        with self._fs_lock:
+            try:
+                if base.exists():
+                    shutil.rmtree(base, ignore_errors=True)
+                base.mkdir(parents=True, exist_ok=True)
+                names: list[str] = []
+                for source in sorted(source_files):
+                    if not source.is_file() or source.suffix.lower() not in CARD_SUFFIXES:
+                        continue
+                    destination = base / source.name
+                    shutil.copy2(source, destination)
+                    names.append(source.name)
+                if not names:
+                    shutil.rmtree(base, ignore_errors=True)
+                    return None
+                created = time.time()
+                tmp_meta = base / "meta.json.tmp"
+                tmp_meta.write_text(
+                    json.dumps({"created_at": created, "files": names}), encoding="utf-8"
+                )
+                tmp_meta.replace(base / "meta.json")
+                self.stores += 1
+                self.cleanup()
+                return CardEntry(path=base, files=names, created_at=created)
+            except OSError as exc:
+                LOG.warning("Card cache write failed: %s", exc)
                 return None
-            created = time.time()
-            (base / "meta.json").write_text(
-                json.dumps({"created_at": created, "files": names}), encoding="utf-8"
-            )
-            self.stores += 1
-            self.cleanup()
-            return CardEntry(path=base, files=names, created_at=created)
-        except OSError as exc:
-            LOG.warning("Card cache write failed: %s", exc)
-            return None
 
     def copy_to(self, entry: CardEntry, folder: Path) -> list[Path]:
         folder.mkdir(parents=True, exist_ok=True)

@@ -8,13 +8,13 @@ from __future__ import annotations
 
 from . import i18n
 
-_PRIVATE_HINTS = ("private", "login", "authrequired", "sign in required")
-_BOT_HINTS = ("not a bot", "confirm you're not a bot", "confirm you’re not a bot", "cookies-from-browser")
-_RATE_HINTS = ("rate limit", "too many requests", "429", "quota", "cooldown")
+_PRIVATE_HINTS = ("private", "login", "authrequired", "sign in required", "gizli", "giriş gerektiriyor")
+_BOT_HINTS = ("not a bot", "confirm you're not a bot", "confirm you’re not a bot", "cookies-from-browser", "bot doğrulaması")
+_RATE_HINTS = ("rate limit", "too many requests", "429", "quota", "cooldown", "kota")
 _TIMEOUT_HINTS = ("timeout", "timed out", "zaman aşımı", "zaman asimi")
 _NO_MEDIA_HINTS = ("no usable media", "no uploadable media", "no media")
 _NOT_FOUND_HINTS = ("not found", "404", "unavailable", "removed", "deleted")
-_LARGE_HINTS = ("too large", "413", "entity too large", "size limit", "oversize", "exceeds")
+_LARGE_HINTS = ("too large", "413", "entity too large", "size limit", "oversize", "exceeds", "yükleme sınırını aş", "yükleme sinirini as")
 _DISK_HINTS = ("disk", "no space", "not enough space", "boş alan", "yer yok")
 _UNSUPPORTED_HINTS = ("unsupported", "not supported", "unknown platform")
 

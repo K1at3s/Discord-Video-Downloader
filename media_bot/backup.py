@@ -33,7 +33,7 @@ def backup_databases(paths: Sequence[Path], root: Path, keep: int = 7,
     for source in existing:
         target = folder / source.name
         try:
-            with closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=10)) as src, \
+            with closing(sqlite3.connect(source, timeout=10)) as src, \
                     closing(sqlite3.connect(target, timeout=10)) as dst:
                 src.backup(dst)
             copied += 1

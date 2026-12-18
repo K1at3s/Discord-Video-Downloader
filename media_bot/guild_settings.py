@@ -38,11 +38,14 @@ class GuildSettingsStore:
     def __init__(self, path: Path | None = None):
         self.path = path
         self._lock = threading.Lock()
+        self._cache: dict[int, GuildSettings] = {}
         if path is not None:
             self._migrate()
 
     def configure(self, path: Path | None) -> None:
-        self.path = path
+        with self._lock:
+            self.path = path
+            self._cache.clear()
         if path is not None:
             self._migrate()
 
@@ -68,11 +71,14 @@ class GuildSettingsStore:
             if "disabled_platforms" not in columns:
                 db.execute("ALTER TABLE guild_settings ADD COLUMN disabled_platforms TEXT NOT NULL DEFAULT ''")
 
-    def get(self, guild_id: int) -> GuildSettings:
+    def _get_locked(self, guild_id: int) -> GuildSettings:
         if self.path is None or not guild_id:
             return GuildSettings()
+        cached = self._cache.get(guild_id)
+        if cached is not None:
+            return cached
         try:
-            with self._lock, closing(open_db(self.path)) as db:
+            with closing(open_db(self.path)) as db:
                 row = db.execute(
                     "SELECT auto_thread, youtube_quality, reply_messages, locale, disabled_platforms "
                     "FROM guild_settings WHERE guild_id = ?",
@@ -82,68 +88,79 @@ class GuildSettingsStore:
             LOG.warning("Sunucu ayarları okunamadı: %s", exc)
             return GuildSettings()
         if not row:
+            result = GuildSettings()
+        else:
+            quality = row[1] if row[1] in QUALITY_CHOICES else "sor"
+            reply_messages = True if row[2] is None else bool(row[2])
+            locale = row[3] if row[3] in LOCALE_CHOICES else "tr"
+            raw_disabled = str(row[4] or "")
+            disabled = tuple(p for p in (part.strip().lower() for part in raw_disabled.split(",")) if p in PLATFORM_CHOICES)
+            result = GuildSettings(auto_thread=bool(row[0]), youtube_quality=quality,
+                                   reply_messages=reply_messages, locale=locale,
+                                   disabled_platforms=disabled)
+        self._cache[guild_id] = result
+        return result
+
+    def get(self, guild_id: int) -> GuildSettings:
+        if self.path is None or not guild_id:
             return GuildSettings()
-        quality = row[1] if row[1] in QUALITY_CHOICES else "sor"
-        reply_messages = True if row[2] is None else bool(row[2])
-        locale = row[3] if row[3] in LOCALE_CHOICES else "tr"
-        raw_disabled = str(row[4] or "")
-        disabled = tuple(p for p in (part.strip().lower() for part in raw_disabled.split(",")) if p in PLATFORM_CHOICES)
-        return GuildSettings(auto_thread=bool(row[0]), youtube_quality=quality,
-                             reply_messages=reply_messages, locale=locale,
-                             disabled_platforms=disabled)
+        with self._lock:
+            return self._get_locked(guild_id)
 
     def update(self, guild_id: int, **fields) -> GuildSettings:
         """Validate and persist a partial change, returning the new settings."""
-        current = self.get(guild_id)
-        changes = {}
-        if "auto_thread" in fields and fields["auto_thread"] is not None:
-            changes["auto_thread"] = bool(fields["auto_thread"])
-        if "youtube_quality" in fields and fields["youtube_quality"] is not None:
-            quality = str(fields["youtube_quality"]).strip().lower()
-            if quality not in QUALITY_CHOICES:
-                raise ValueError(f"Geçersiz kalite: {quality}")
-            changes["youtube_quality"] = quality
-        if "reply_messages" in fields and fields["reply_messages"] is not None:
-            changes["reply_messages"] = bool(fields["reply_messages"])
-        if "locale" in fields and fields["locale"] is not None:
-            locale = str(fields["locale"]).strip().lower()
-            if locale not in LOCALE_CHOICES:
-                raise ValueError(f"Geçersiz dil: {locale}")
-            changes["locale"] = locale
-        if "disabled_platforms" in fields and fields["disabled_platforms"] is not None:
-            raw = fields["disabled_platforms"]
-            if isinstance(raw, str):
-                items = [part.strip().lower() for part in raw.split(",")]
-            else:
-                items = [str(part).strip().lower() for part in raw]
-            disabled = tuple(sorted({p for p in items if p}))
-            invalid = [p for p in disabled if p not in PLATFORM_CHOICES]
-            if invalid:
-                raise ValueError(f"Geçersiz platform: {', '.join(invalid)}")
-            changes["disabled_platforms"] = disabled
-        if not changes:
-            return current
-        updated = replace(current, **changes)
-        if self.path is not None and guild_id:
-            try:
-                with self._lock, closing(open_db(self.path)) as db, db:
-                    db.execute(
-                        "INSERT INTO guild_settings (guild_id, auto_thread, youtube_quality, reply_messages, locale, disabled_platforms, updated_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET "
-                        "auto_thread = excluded.auto_thread, "
-                        "youtube_quality = excluded.youtube_quality, "
-                        "reply_messages = excluded.reply_messages, "
-                        "locale = excluded.locale, "
-                        "disabled_platforms = excluded.disabled_platforms, "
-                        "updated_at = excluded.updated_at",
-                        (guild_id, int(updated.auto_thread), updated.youtube_quality,
-                         int(updated.reply_messages), updated.locale,
-                         ",".join(updated.disabled_platforms), int(time.time())),
-                    )
-            except Exception as exc:
-                LOG.warning("Sunucu ayarları yazılamadı: %s", exc)
-                raise
-        return updated
+        with self._lock:
+            current = self._get_locked(guild_id)
+            changes = {}
+            if "auto_thread" in fields and fields["auto_thread"] is not None:
+                changes["auto_thread"] = bool(fields["auto_thread"])
+            if "youtube_quality" in fields and fields["youtube_quality"] is not None:
+                quality = str(fields["youtube_quality"]).strip().lower()
+                if quality not in QUALITY_CHOICES:
+                    raise ValueError(f"Geçersiz kalite: {quality}")
+                changes["youtube_quality"] = quality
+            if "reply_messages" in fields and fields["reply_messages"] is not None:
+                changes["reply_messages"] = bool(fields["reply_messages"])
+            if "locale" in fields and fields["locale"] is not None:
+                locale = str(fields["locale"]).strip().lower()
+                if locale not in LOCALE_CHOICES:
+                    raise ValueError(f"Geçersiz dil: {locale}")
+                changes["locale"] = locale
+            if "disabled_platforms" in fields and fields["disabled_platforms"] is not None:
+                raw = fields["disabled_platforms"]
+                if isinstance(raw, str):
+                    items = [part.strip().lower() for part in raw.split(",")]
+                else:
+                    items = [str(part).strip().lower() for part in raw]
+                disabled = tuple(sorted({p for p in items if p}))
+                invalid = [p for p in disabled if p not in PLATFORM_CHOICES]
+                if invalid:
+                    raise ValueError(f"Geçersiz platform: {', '.join(invalid)}")
+                changes["disabled_platforms"] = disabled
+            if not changes:
+                return current
+            updated = replace(current, **changes)
+            if self.path is not None and guild_id:
+                try:
+                    with closing(open_db(self.path)) as db, db:
+                        db.execute(
+                            "INSERT INTO guild_settings (guild_id, auto_thread, youtube_quality, reply_messages, locale, disabled_platforms, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET "
+                            "auto_thread = excluded.auto_thread, "
+                            "youtube_quality = excluded.youtube_quality, "
+                            "reply_messages = excluded.reply_messages, "
+                            "locale = excluded.locale, "
+                            "disabled_platforms = excluded.disabled_platforms, "
+                            "updated_at = excluded.updated_at",
+                            (guild_id, int(updated.auto_thread), updated.youtube_quality,
+                             int(updated.reply_messages), updated.locale,
+                             ",".join(updated.disabled_platforms), int(time.time())),
+                        )
+                    self._cache[guild_id] = updated
+                except Exception as exc:
+                    LOG.warning("Sunucu ayarları yazılamadı: %s", exc)
+                    raise
+            return updated
 
 
 SETTINGS = GuildSettingsStore()

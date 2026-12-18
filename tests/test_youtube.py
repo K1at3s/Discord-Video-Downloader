@@ -187,6 +187,7 @@ class Convert1sFlowTests(unittest.IsolatedAsyncioTestCase):
         ])
         with tempfile.TemporaryDirectory() as temp, \
                 patch("media_bot.youtube.shared_client", return_value=client), \
+                patch("media_bot.youtube.ensure_public_url", AsyncMock(return_value=True)), \
                 patch("media_bot.youtube.asyncio.sleep", AsyncMock()):
             count, err = await _convert1s(link, Path(temp), "mp3", 10**9, 10**9)
             self.assertEqual((count, err), (1, ""))
@@ -202,6 +203,7 @@ class Convert1sFlowTests(unittest.IsolatedAsyncioTestCase):
         ])
         with tempfile.TemporaryDirectory() as temp, \
                 patch("media_bot.youtube.shared_client", return_value=client), \
+                patch("media_bot.youtube.ensure_public_url", AsyncMock(return_value=True)), \
                 patch("media_bot.youtube.asyncio.sleep", AsyncMock()):
             count, err = await _convert1s(link, Path(temp), "mp3", 10**9, 10**9)
         self.assertEqual((count, err), (0, "uygun kalite bulunamadı"))
@@ -213,6 +215,7 @@ class Convert1sFlowTests(unittest.IsolatedAsyncioTestCase):
         client = _Convert1sClient([{"status": "error", "error": "unsupported url"}])
         with tempfile.TemporaryDirectory() as temp, \
                 patch("media_bot.youtube.shared_client", return_value=client), \
+                patch("media_bot.youtube.ensure_public_url", AsyncMock(return_value=True)), \
                 patch("media_bot.youtube.asyncio.sleep", AsyncMock()):
             count, err = await _convert1s(link, Path(temp), "720", 10**9, 10**9)
         self.assertEqual((count, err), (0, "unsupported url"))

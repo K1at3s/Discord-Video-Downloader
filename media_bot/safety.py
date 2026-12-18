@@ -105,7 +105,7 @@ async def safe_get(
 ) -> httpx.Response:
     """GET a URL while validating every redirect target."""
     current = url
-    kwargs.setdefault("follow_redirects", False)
+    kwargs["follow_redirects"] = False
     for _ in range(max_redirects + 1):
         if not await ensure_public_url(current, timeout=timeout):
             raise ValueError("unsafe outbound URL")
