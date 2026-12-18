@@ -124,6 +124,11 @@ _STRINGS: dict[str, dict[str, str]] = {
         "tr": "Kapatılan platform bağlantıları bu sunucuda işlenmez.",
         "en": "Links from disabled platforms are ignored in this server.",
     },
+    "log_channel": {"tr": "İşlem günlüğü kanalı", "en": "Request log channel"},
+    "log_channel_desc": {
+        "tr": "Her indirme sonucu bu kanala özet olarak yazılır.",
+        "en": "Each download result is summarized in this channel.",
+    },
     "platform_disabled": {
         "tr": "Bu sunucuda **{platform}** bağlantıları kapalı.",
         "en": "**{platform}** links are disabled in this server.",
@@ -147,10 +152,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     "settings_usage": {
         "tr": "Kullanım: `!ayar` · `!ayar thread ac|kapat` · `!ayar yanit ac|kapat` · "
               "`!ayar youtube sor|mp3|360|720|1080` · `!ayar dil tr|en|auto` · "
-              "`!ayar platform instagram ac|kapat` · `!ayar sifirla`",
+              "`!ayar platform instagram ac|kapat` · `!ayar log #kanal|kapat` · `!ayar sifirla`",
         "en": "Usage: `!ayar` · `!ayar thread on|off` · `!ayar reply on|off` · "
               "`!ayar youtube ask|mp3|360|720|1080` · `!ayar lang tr|en|auto` · "
-              "`!ayar platform instagram on|off` · `!ayar reset`",
+              "`!ayar platform instagram on|off` · `!ayar log #channel|off` · `!ayar reset`",
     },
     "queued": {
         "tr": "⏳ Sıradasın; bağlantın işlenecek.",
@@ -392,6 +397,8 @@ def describe_settings(settings: GuildSettings, locale: str) -> str:
     language = t(f"locale_{configured}", locale) if configured in {"auto", "tr", "en"} else t("locale_tr", locale)
     disabled = getattr(settings, "disabled_platforms", ())
     disabled_text = ", ".join(disabled) if disabled else t("none", locale)
+    log_channel = getattr(settings, "log_channel_id", 0)
+    log_text = f"<#{log_channel}>" if log_channel else t("off", locale)
     return (
         f"**{t('auto_thread', locale)}:** {thread}\n"
         f"-# {t('auto_thread_desc', locale)}\n\n"
@@ -401,7 +408,9 @@ def describe_settings(settings: GuildSettings, locale: str) -> str:
         f"-# {t('reply_messages_desc', locale)}\n\n"
         f"**{t('language', locale)}:** {language}\n\n"
         f"**{t('disabled_platforms', locale)}:** {disabled_text}\n"
-        f"-# {t('disabled_platforms_desc', locale)}"
+        f"-# {t('disabled_platforms_desc', locale)}\n\n"
+        f"**{t('log_channel', locale)}:** {log_text}\n"
+        f"-# {t('log_channel_desc', locale)}"
     )
 
 

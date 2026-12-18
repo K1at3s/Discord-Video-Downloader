@@ -29,6 +29,7 @@ class GuildSettings:
     reply_messages: bool = True
     locale: str = "tr"
     disabled_platforms: tuple[str, ...] = ()
+    log_channel_id: int = 0
 
     def platform_enabled(self, platform: str) -> bool:
         return (platform or "").lower() not in self.disabled_platforms
@@ -61,6 +62,7 @@ class GuildSettingsStore:
                 "reply_messages INTEGER NOT NULL DEFAULT 1, "
                 "locale TEXT NOT NULL DEFAULT 'tr', "
                 "disabled_platforms TEXT NOT NULL DEFAULT '', "
+                "log_channel_id INTEGER NOT NULL DEFAULT 0, "
                 "updated_at INTEGER NOT NULL DEFAULT 0)"
             )
             columns = {row[1] for row in db.execute("PRAGMA table_info(guild_settings)")}
@@ -70,6 +72,8 @@ class GuildSettingsStore:
                 db.execute("ALTER TABLE guild_settings ADD COLUMN locale TEXT NOT NULL DEFAULT 'tr'")
             if "disabled_platforms" not in columns:
                 db.execute("ALTER TABLE guild_settings ADD COLUMN disabled_platforms TEXT NOT NULL DEFAULT ''")
+            if "log_channel_id" not in columns:
+                db.execute("ALTER TABLE guild_settings ADD COLUMN log_channel_id INTEGER NOT NULL DEFAULT 0")
 
     def _get_locked(self, guild_id: int) -> GuildSettings:
         if self.path is None or not guild_id:
@@ -80,8 +84,8 @@ class GuildSettingsStore:
         try:
             with closing(open_db(self.path)) as db:
                 row = db.execute(
-                    "SELECT auto_thread, youtube_quality, reply_messages, locale, disabled_platforms "
-                    "FROM guild_settings WHERE guild_id = ?",
+                    "SELECT auto_thread, youtube_quality, reply_messages, locale, disabled_platforms, "
+                    "log_channel_id FROM guild_settings WHERE guild_id = ?",
                     (guild_id,),
                 ).fetchone()
         except Exception as exc:
@@ -97,7 +101,8 @@ class GuildSettingsStore:
             disabled = tuple(p for p in (part.strip().lower() for part in raw_disabled.split(",")) if p in PLATFORM_CHOICES)
             result = GuildSettings(auto_thread=bool(row[0]), youtube_quality=quality,
                                    reply_messages=reply_messages, locale=locale,
-                                   disabled_platforms=disabled)
+                                   disabled_platforms=disabled,
+                                   log_channel_id=int(row[5] or 0))
         self._cache[guild_id] = result
         return result
 
@@ -137,6 +142,11 @@ class GuildSettingsStore:
                 if invalid:
                     raise ValueError(f"Geçersiz platform: {', '.join(invalid)}")
                 changes["disabled_platforms"] = disabled
+            if "log_channel_id" in fields and fields["log_channel_id"] is not None:
+                raw = fields["log_channel_id"]
+                if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+                    raise ValueError(f"Geçersiz kanal: {raw}")
+                changes["log_channel_id"] = raw
             if not changes:
                 return current
             updated = replace(current, **changes)
@@ -144,17 +154,19 @@ class GuildSettingsStore:
                 try:
                     with closing(open_db(self.path)) as db, db:
                         db.execute(
-                            "INSERT INTO guild_settings (guild_id, auto_thread, youtube_quality, reply_messages, locale, disabled_platforms, updated_at) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET "
+                            "INSERT INTO guild_settings (guild_id, auto_thread, youtube_quality, reply_messages, locale, disabled_platforms, log_channel_id, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET "
                             "auto_thread = excluded.auto_thread, "
                             "youtube_quality = excluded.youtube_quality, "
                             "reply_messages = excluded.reply_messages, "
                             "locale = excluded.locale, "
                             "disabled_platforms = excluded.disabled_platforms, "
+                            "log_channel_id = excluded.log_channel_id, "
                             "updated_at = excluded.updated_at",
                             (guild_id, int(updated.auto_thread), updated.youtube_quality,
                              int(updated.reply_messages), updated.locale,
-                             ",".join(updated.disabled_platforms), int(time.time())),
+                             ",".join(updated.disabled_platforms), updated.log_channel_id,
+                             int(time.time())),
                         )
                     self._cache[guild_id] = updated
                 except Exception as exc:
@@ -170,7 +182,9 @@ def describe(settings: GuildSettings) -> str:
     thread = "açık" if settings.auto_thread else "kapalı"
     reply = "açık" if settings.reply_messages else "kapalı"
     disabled = ", ".join(settings.disabled_platforms) if settings.disabled_platforms else "yok"
+    log_channel = f"<#{settings.log_channel_id}>" if settings.log_channel_id else "kapalı"
     return (f"🧵 Otomatik thread: **{thread}**\n"
             f"🎬 YouTube varsayılanı: **{settings.youtube_quality}**\n"
             f"↩️ Mesaja yanıt (reply): **{reply}**\n"
-            f"🚫 Kapalı platformlar: **{disabled}**")
+            f"🚫 Kapalı platformlar: **{disabled}**\n"
+            f"📝 İşlem günlüğü kanalı: **{log_channel}**")

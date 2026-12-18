@@ -276,14 +276,21 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
 
 def provider_skip(link: PostLink, name: str) -> bool:
     """Return True for provider/link pairs that cannot produce media."""
-    path = urlsplit(link.url).path.lower()
+    parts = urlsplit(link.url)
+    path = parts.path.lower()
     if name == "yt-dlp":
         if link.platform == "tiktok" and "/photo/" in path:
             # yt-dlp's TikTok extractor does not support photo/slideshow URLs.
             return True
-        if link.platform == "reddit" and "/gallery/" in path:
-            # Reddit gallery pages are image albums, not yt-dlp entries.
-            return True
+        if link.platform == "reddit":
+            host = (parts.hostname or "").lower()
+            if "/gallery/" in path:
+                # Reddit gallery pages are image albums, not yt-dlp entries.
+                return True
+            if (host in {"i.redd.it", "preview.redd.it", "external-preview.redd.it"}
+                    or path.endswith((".gifv", ".jpg", ".jpeg", ".png", ".gif", ".webp"))):
+                # Direct image/gifv hosts are handled by gallery-dl/direct routes.
+                return True
     if link.platform == "instagram" and re.search(r"/(?:stories|highlights)/", path):
         # Story/highlight links are not post pages, so post-only routes cannot win.
         if name in {"embed", "instaloader", "fastdl", "snapsave"}:

@@ -9,6 +9,7 @@ from media_bot.download import (
     download_media,
     looks_private,
     provider_order,
+    provider_skip,
 )
 from media_bot.links import PostLink
 
@@ -35,6 +36,18 @@ class ProviderOrderTests(unittest.TestCase):
                     self.assertIn("gendownload", provider_order(platform))
         self.assertEqual(provider_order("reddit")[:2], ("rapidsave", "redditdownloader"))
         self.assertEqual(provider_order("reddit")[-1], "direct")
+
+    def test_reddit_image_hosts_skip_yt_dlp(self):
+        for url in (
+            "https://i.redd.it/abc.gifv",
+            "https://preview.redd.it/abc.jpg",
+            "https://external-preview.redd.it/abc.png",
+        ):
+            with self.subTest(url=url):
+                self.assertTrue(provider_skip(PostLink("reddit", url), "yt-dlp"))
+        video = PostLink("reddit", "https://v.redd.it/abc123")
+        self.assertFalse(provider_skip(video, "yt-dlp"))
+        self.assertFalse(provider_skip(PostLink("reddit", "https://i.redd.it/abc.gifv"), "gallery-dl"))
 
     def test_added_platforms_have_real_routes(self):
         self.assertEqual(provider_order("threads"), ("lovethreads", "threadsdl", "threadster", "ctweb", "threads-page", "yt-dlp", "vette"))
