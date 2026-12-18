@@ -38,6 +38,12 @@ class GuildSettingsStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.update(1, youtube_quality="4k")
 
+    def test_log_channel_persists_and_validates(self):
+        self.store.update(1, log_channel_id=987654321)
+        self.assertEqual(self.store.get(1).log_channel_id, 987654321)
+        with self.assertRaises(ValueError):
+            self.store.update(1, log_channel_id=-5)
+
 
 class SettingsCommandTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

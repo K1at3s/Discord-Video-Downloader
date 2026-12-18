@@ -1,5 +1,31 @@
 # Görevler
 
+## Son tur (temizlik, hız, yeni özellikler) — 18 Aralık 2026
+
+- [x] **Reddit gifv/imaj hostlarında yt-dlp atlaması** — `provider_skip()` artık
+  `i.redd.it`, `preview.redd.it`, `external-preview.redd.it` ve doğrudan görsel
+  uzantılarında yt-dlp'yi atlıyor; `v.redd.it` video yolu etkilenmiyor.
+- [x] **HEAD/range probe erken eleme** — mevcut `direct_providers._stream()` ve
+  `sizes._head_size()` zaten `Content-Length`/`Range` ile 404, özel ve boyut aşımını
+  indirmeden eliyor; ek probe mükerrer istek olacağı için eklenmedi.
+- [x] **Sunucu bazlı işlem günlüğü kanalı** — `!ayar log #kanal|kapat` ve `/ayar
+  log_kanal:`; her indirme sonucu özet embed olarak kanala yazılır
+  (`guild_settings.log_channel_id`).
+- [x] **Ölü dosyalar temizlendi** — kökte takipli `phantom_threads_probe.py` ve
+  `test_metrics.db` git'ten kaldırıldı; `CHANGELOG.md`'deki eski Docker satırı
+  düzeltildi.
+- [x] **Coverage eşiği %60 → %70** (`pyproject.toml`; ölçülen kapsam %74).
+- [x] **Canlı duman testi** — `scripts/live_smoke.py` yeniden çalıştırıldı.
+- [ ] **Spotify Music arama yedeği** — kurulu yt-dlp'de `ytmsearch:`/`ytsearchmusic:`
+  öneği yok; sürüm değişmedikçe kapalı (önceki turlarla aynı gerekçe).
+- [ ] **Yerel Cobalt güncellemesi** — `vendor/cobalt` çalışma ağacında özel Bun
+  yamaları ve silinmiş `web/` dizini var; upstream'e güncelleme ayrı bir migrasyon
+  işi olarak ertelendi (mevcut kurulum bozulmasın).
+- [ ] **Kalıcı iş kuyruğu / playlist / proaktif sıkıştırma / kişisel `/stats`** —
+  sırasıyla mimari değişiklik, çok dosyalı akış yeniden tasarımı, mevcut 413
+  yeniden kodlama yedeğinin üzerine kurulum ve `/info` ile zaten karşılanan ihtiyaç
+  oldukları için şimdilik ertelendi.
+
 ## Sağlayıcı araştırması on üçüncü tur — 12 Aralık 2026
 
 - [x] **weibovideo.com (Weibo, Douyin)** — `GET /api/parse.php?url=...` JSON döndürüyor (`data.video_url`/`formats`/`images`), anahtar/çerez/Turnstile yok. Weibo için doğrudan `f.video.weibocdn.com` MP4 (canlı 67 MB, 720p) ve Douyin için `aweme.snssdk.com` MP4 (canlı 6,28 MB) verdi. `direct` sonrası, Weibo'da gallery-dl/yt-dlp öncesi; Douyin'de snapdouyin öncesi rotaya eklendi. TikTok/X/FB/Reddit/Threads için aynı uç güvenilir sonuç vermediği için bağlanmadı.

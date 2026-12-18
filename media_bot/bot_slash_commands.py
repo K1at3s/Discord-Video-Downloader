@@ -206,6 +206,7 @@ def register_commands(bot) -> None:
         dil=loc("Botun bu sunucudaki dili"),
         platform=loc("Açılıp kapatılacak platform (örn. instagram)"),
         platform_acik=loc("Seçili platform bu sunucuda açık mı?"),
+        log_kanal=loc("İşlem günlüğü kanalı (boş = kapat)"),
     )
     @discord.app_commands.choices(youtube=[
         discord.app_commands.Choice(name=loc("Her zaman sor"), value="sor"),
@@ -224,7 +225,8 @@ def register_commands(bot) -> None:
                    yanitla: bool | None = None,
                    dil: discord.app_commands.Choice[str] | None = None,
                    platform: str | None = None,
-                   platform_acik: bool | None = None) -> None:
+                   platform_acik: bool | None = None,
+                   log_kanal: discord.TextChannel | None = None) -> None:
         locale = i18n.locale_code(interaction)
         guild = interaction.guild
         if guild is None:
@@ -245,7 +247,8 @@ def register_commands(bot) -> None:
             return
         changed = (otomatik_thread is not None or youtube is not None
                    or yanitla is not None or dil is not None
-                   or (platform is not None and platform_acik is not None))
+                   or (platform is not None and platform_acik is not None)
+                   or log_kanal is not None)
         try:
             disabled_platforms = None
             if platform is not None and platform_acik is not None:
@@ -265,6 +268,7 @@ def register_commands(bot) -> None:
                     reply_messages=yanitla,
                     locale=dil.value if dil else None,
                     disabled_platforms=disabled_platforms,
+                    log_channel_id=log_kanal.id if log_kanal else None,
                 )
             else:
                 settings = SETTINGS.get(guild.id)

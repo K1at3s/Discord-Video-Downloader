@@ -251,9 +251,24 @@ class AdminCommandsMixin:
                     return
                 changes["locale"] = mapping[value]
                 index += 2
+            elif token in {"log", "logkanal", "log_channel"}:
+                if index + 1 >= len(tokens):
+                    await self._reply(message, usage)
+                    return
+                value = tokens[index + 1]
+                if value.lower() in {"kapat", "off", "0", "yok", "none"}:
+                    changes["log_channel_id"] = 0
+                else:
+                    digits = value.strip("<#>")
+                    if not digits.isdecimal():
+                        await self._reply(message, usage)
+                        return
+                    changes["log_channel_id"] = int(digits)
+                index += 2
             elif token in {"sifirla", "sıfırla", "reset"}:
                 changes.update(auto_thread=False, youtube_quality="sor",
-                               reply_messages=True, locale="tr", disabled_platforms=())
+                               reply_messages=True, locale="tr", disabled_platforms=(),
+                               log_channel_id=0)
                 index += 1
             elif token in {"platform", "platformlar"}:
                 if index + 2 >= len(tokens):

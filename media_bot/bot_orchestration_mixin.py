@@ -272,6 +272,7 @@ class OrchestrationMixin:
                         detail = "exception"
                     finally:
                         file_count = len(files)
+                        elapsed_ms = int((time.monotonic() - started) * 1000)
                         if precomputed_bytes is not None:
                             total_bytes = precomputed_bytes
                         else:
@@ -286,12 +287,21 @@ class OrchestrationMixin:
                             url=link.url,
                             outcome=outcome,
                             detail=detail,
-                            elapsed_ms=int((time.monotonic() - started) * 1000),
+                            elapsed_ms=elapsed_ms,
                             file_count=file_count,
                             bytes=total_bytes,
                         )
                         if pending_target is not None and record_id:
                             pending_target.request_id = record_id
+                        log_channel_id = getattr(guild_settings, "log_channel_id", 0)
+                        if log_channel_id:
+                            try:
+                                await self._send_log_entry(
+                                    log_channel_id, message, link,
+                                    outcome, detail, elapsed_ms, file_count, total_bytes,
+                                )
+                            except (discord.HTTPException, AttributeError, TypeError):
+                                pass
                     if outcome == "failure" and detail == "exception":
                         try:
                             await self._reply(
@@ -379,6 +389,31 @@ class OrchestrationMixin:
                                            mention_author=False, suppress_embeds=embed is None)
             return await send(content=content_out, files=attachments, embed=embed, view=view,
                               suppress_embeds=embed is None)
+
+    async def _send_log_entry(self, channel_id: int, message, link, outcome: str,
+                              detail: str, elapsed_ms: int, file_count: int,
+                              total_bytes: int) -> None:
+        channel = None
+        guild = getattr(message, "guild", None)
+        if guild is not None and hasattr(guild, "get_channel"):
+            channel = guild.get_channel(channel_id)
+        if channel is None and hasattr(self, "get_channel"):
+            channel = self.get_channel(channel_id)
+        if channel is None:
+            return
+        colors = {"success": 0x57F287, "failure": 0xED4245, "skipped": 0xFEE75C}
+        embed = discord.Embed(
+            title=f"{link.platform} · {outcome}",
+            color=colors.get(outcome, 0x95A5A6),
+            description=link.url[:500],
+        )
+        if detail:
+            embed.add_field(name="Detay", value=detail[:200], inline=True)
+        embed.add_field(name="Süre", value=f"{elapsed_ms / 1000:.1f} sn", inline=True)
+        embed.add_field(name="Dosya", value=f"{file_count} · {total_bytes / 1048576:.1f} MB", inline=True)
+        author = getattr(message, "author", None)
+        embed.set_footer(text=f"{getattr(author, 'name', '')} · {getattr(message.channel, 'id', '')}")
+        await channel.send(embed=embed)
 
     async def _attach_cancel_view(self, status_message, message, locale: str = "tr"):
         """Attach a cancel button that stops this message's processing task."""
