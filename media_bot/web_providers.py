@@ -15,7 +15,7 @@ import logging
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 
@@ -48,7 +48,131 @@ CTWEB_BASE = "https://threads-video-downloader.com"
 CTWEB_API = "https://api.ctweb.in/primium/threads-downloader/api.php"
 STREAMABLEDL_BASE = "https://streamabledl.com"
 SNAPDOUYIN_BASE = "https://snapdouyin.com"
-WEIBOVIDEO_BASE = "https://weibovideo.com"
+WEIBOVIDEO_BASE = "https://www.weibovideo.com"
+FACEBED_BASE = "https://www.facebed.com"
+TNKTOK_BASE = "https://tnktok.com"
+SAVEPIN_BASE = "https://www.savepin.app"
+X2TWITTER_BASE = "https://x2twitter.com"
+LOVETHREADS_BASE = "https://lovethreads.net"
+DISCORDBOT_AGENT = "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)"
+
+
+def _same_origin_url(base: str, candidate: str) -> str | None:
+    """Resolve ``candidate`` against ``base`` only if it stays on the exact HTTPS origin."""
+    try:
+        resolved = urljoin(base.rstrip("/") + "/", candidate)
+        b = urlsplit(base)
+        t = urlsplit(resolved)
+    except ValueError:
+        return None
+    b_host = (b.hostname or "").lower().rstrip(".")
+    t_host = (t.hostname or "").lower().rstrip(".")
+    if (t.scheme != "https" or t.username or t.password
+            or t.port not in {None, 443}
+            or not t_host
+            or not (t_host == b_host or t_host.endswith("." + b_host.removeprefix("www.")))):
+        return None
+    return resolved
+
+
+async def _safe_provider_request(client: httpx.AsyncClient, method: str, url: str,
+                                 allowed_base: str, **kwargs) -> httpx.Response:
+    """Send GET/POST following redirects only within ``allowed_base``'s HTTPS domain."""
+    current = url
+    kwargs.pop("follow_redirects", None)
+    for _ in range(4):
+        if _same_origin_url(allowed_base, current) is None:
+            raise ValueError("unsafe provider redirect")
+        if method == "GET":
+            response = await client.get(current, **kwargs)
+        else:
+            response = await client.post(current, **kwargs)
+        if response.is_redirect:
+            location = response.headers.get("location")
+            if not location:
+                raise ValueError("redirect without location")
+            next_url = _same_origin_url(allowed_base, urljoin(current, location))
+            if not next_url:
+                raise ValueError("unsafe provider redirect")
+            current = next_url
+            if response.status_code in {301, 302, 303}:
+                method = "GET"
+                kwargs.pop("data", None)
+                kwargs.pop("json", None)
+                kwargs.pop("content", None)
+            continue
+        return response
+    raise ValueError("too many provider redirects")
+
+
+def _x2twitter_urls(markup: str) -> list[tuple[str, str]]:
+    """Parse x2twitter.com ajaxSearch HTML; pick best MP4 or photo list."""
+    parser = _MediaHTML()
+    parser.feed(markup)
+    videos: list[tuple[int, str]] = []
+    photos: list[str] = []
+    for item in parser.anchors:
+        url = str(item["href"])
+        if not allowed_media_url(url, "x2twitter"):
+            continue
+        label = (str(item["text"]) + " " + str(item["title"])).lower()
+        if "mp3" in label or "audio" in label or "avatar" in label:
+            continue
+        orig = _snapsave_original(url) if "snapcdn.app" in url else url
+        chosen = orig if orig and allowed_media_url(orig, "x2twitter") else url
+        if "mp4" in label or "video" in label or ".mp4" in urlsplit(chosen).path.lower():
+            res = re.search(r"(\d{3,4})p", label)
+            quality = int(res.group(1)) if res else 0
+            if chosen not in {u for _, u in videos}:
+                videos.append((quality, chosen))
+        elif "photo" in label or "image" in label or "download" in label:
+            if chosen not in photos:
+                photos.append(chosen)
+    if videos:
+        best = max(range(len(videos)), key=lambda i: (videos[i][0], -i))
+        return [(videos[best][1], "video")]
+    return [(photo, "photo") for photo in photos[:MAX_MEDIA_ITEMS]]
+
+
+def _savepin_urls(markup: str) -> list[tuple[str, str]]:
+    """Extract direct pinimg.com video/image URLs from savepin.app force-save links."""
+    videos: list[str] = []
+    images: list[str] = []
+    for raw in re.findall(r'force-save\.php\?url=([^"\'&\s<>]+)', markup[:500_000]):
+        url = unquote(raw).strip()
+        if not allowed_media_url(url, "savepin"):
+            continue
+        path = urlsplit(url).path.lower()
+        if path.endswith((".mp4", ".mov", ".webm", ".m4v")):
+            if url not in videos:
+                videos.append(url)
+        elif path.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
+            if url not in images:
+                images.append(url)
+    if videos:
+        return [(videos[0], "video")]
+    return [(images[0], "photo")] if images else []
+
+
+def _og_embed_urls(markup: str, source: str, *, allow_image: bool = True) -> list[tuple[str, str]]:
+    """Extract og:video / og:image media URLs from embed-fixer HTML pages."""
+    videos: list[str] = []
+    images: list[str] = []
+    for prop, raw in re.findall(
+        r'property=["\'](og:(?:video(?::secure_url|:url)?|image))["\'][^>]*content=["\']([^"\']+)["\']',
+        markup[:500_000], re.IGNORECASE,
+    ):
+        url = html.unescape(raw).strip()
+        if not allowed_media_url(url, source):
+            continue
+        if prop.lower().startswith("og:video"):
+            if url not in videos:
+                videos.append(url)
+        elif allow_image and url not in images:
+            images.append(url)
+    if videos:
+        return [(videos[0], "video")]
+    return [(img, "photo") for img in images[:MAX_MEDIA_ITEMS]]
 
 try:  # Optional at import time so a missing wheel cannot break the bot.
     from curl_cffi import requests as _curl_requests
@@ -425,6 +549,8 @@ def _savetwt_urls(markup: str) -> list[tuple[str, str]]:
 
 def _snapsave_decode(markup: str) -> str:
     """Undo SnapSave's Dean Edwards packer without evaluating any JavaScript."""
+    if len(markup) > 2_000_000:
+        return markup
     match = re.search(
         r'eval\(function\(h,u,n,t,e,r\)\{.*?\}\("(.*?)",(\d+),"(.*?)",(\d+),(\d+),(\d+)\)\)',
         markup, re.DOTALL)
@@ -439,11 +565,16 @@ def _snapsave_decode(markup: str) -> str:
     for part in payload.split(delimiter):
         if not part:
             continue
+        if len(part) > 24:
+            return markup
         value = 0
         for position, char in enumerate(part):
             index = alphabet.find(char)  # JS indexOf: -1 when missing
             value += index * base ** (len(part) - 1 - position)
-        decoded.append(chr(value - offset))
+        code = value - offset
+        if not 0 <= code <= 0x10FFFF:
+            return markup
+        decoded.append(chr(code))
     text = "".join(decoded)
     try:
         text = text.encode("latin-1").decode("utf-8")
@@ -689,7 +820,7 @@ def _snapdouyin_urls(payload: object) -> list[tuple[str, str]]:
         if not isinstance(item, dict):
             continue
         url = item.get("url")
-        if not isinstance(url, str) or not url.startswith("https://"):
+        if not isinstance(url, str) or not allowed_media_url(url, "snapdouyin"):
             continue
         kind = item.get("type")
         if kind == "video" and url not in videos:
@@ -862,13 +993,17 @@ def _snaptik_urls(payload: object) -> list[tuple[str, str]]:
 async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                        cookie_file: Path | None = None) -> tuple[int, str]:
     """Extract then stream a complete set; a partial set never wins the race."""
+    stateful_csrf = name in {
+        "threadsdl", "ssstik", "fastdl", "threadster", "tvd", "savetwt",
+        "snapsave", "tweeload", "getfvid", "redditdownloader", "snapdouyin",
+    }
     try:
         # Some networks drop roughly half of the TLS handshakes to these hosts,
         # so a fresh connection usually succeeds where the first one failed.
         async with shared_client(timeout=httpx.Timeout(15, connect=5), follow_redirects=False,
                                      trust_env=False, headers={"User-Agent": AGENT},
                                      cookies=_threads_cookies(cookie_file) if name == "threads-page" else None,
-                                     transport=httpx.AsyncHTTPTransport(retries=3)) as client:
+                                     retries=3, isolated_cookies=stateful_csrf) as client:
             if name == "embed" and link.platform == "instagram":
                 # Instagram serves the login wall to desktop-browser UAs and the
                 # public media JSON to short/bot UAs, exactly like the download sites.
@@ -918,9 +1053,15 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                         await asyncio.sleep(0.4 * (attempt + 1))
                 location = job.headers.get("location") or ""
                 if job.is_redirect and "/download/" in location:
-                    job_url = urljoin(THREADS_BASE + "/", location).rstrip("/")
+                    safe_job = _same_origin_url(THREADS_BASE, location)
+                    if not safe_job:
+                        return 0, "unsafe redirect target"
+                    job_url = safe_job.rstrip("/")
                 elif "/download/" in job.url.path:
-                    job_url = str(job.url).rstrip("/")
+                    safe_job = _same_origin_url(THREADS_BASE, str(job.url))
+                    if not safe_job:
+                        return 0, "unsafe redirect target"
+                    job_url = safe_job.rstrip("/")
                 else:
                     return 0, "post media unavailable"
                 urls = []
@@ -933,6 +1074,8 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                         # host for a few seconds; the next poll usually works.
                         await asyncio.sleep(0.5)
                         continue
+                    if status.status_code >= 400:
+                        break
                     urls = _threadsdl_urls(status.text)
                     if urls or "retrieve media" in status.text:
                         break
@@ -1064,7 +1207,7 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 # The frontend at threads-video-downloader.com posts its two
                 # rotating hidden tokens plus the post URL to a ctweb.in API
                 # endpoint, which answers with direct CDN anchors.
-                home = await client.get(CTWEB_BASE + "/", follow_redirects=True)
+                home = await _safe_provider_request(client, "GET", CTWEB_BASE + "/", CTWEB_BASE)
                 home.raise_for_status()
                 tokens: dict[str, str] = {}
                 for field in ("key_h", "api_"):
@@ -1073,27 +1216,27 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                     if not match:
                         return 0, "no form token"
                     tokens[field] = match.group(1)
-                response = await client.post(CTWEB_API,
+                response = await _safe_provider_request(client, "POST", CTWEB_API, "https://api.ctweb.in",
                     data={**tokens, "postUrl": link.url.split("?")[0]},
                     headers={"Origin": CTWEB_BASE, "Referer": CTWEB_BASE + "/",
                              "Content-Type": "application/x-www-form-urlencoded",
-                             "X-Requested-With": "XMLHttpRequest"}, follow_redirects=True)
+                             "X-Requested-With": "XMLHttpRequest"})
                 response.raise_for_status()
                 urls = _ctweb_urls(response.text)
                 source = "ctweb"
             elif name == "tvd" and link.platform == "x":
-                # The site 301s / to its canonical host; follow per-request
-                # because the shared web client otherwise refuses redirects.
-                home = await client.get(TVD_BASE + "/", follow_redirects=True)
+                # The site 301s / to its canonical host; follow redirects only
+                # within the provider's own HTTPS domain.
+                home = await _safe_provider_request(client, "GET", TVD_BASE + "/", TVD_BASE)
                 home.raise_for_status()
                 csrf = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', home.text)
                 if not csrf:
                     return 0, "no form token"
                 gql = re.search(r'name="gql" value="([^"]*)"', home.text)
-                response = await client.post(TVD_BASE + "/download",
+                response = await _safe_provider_request(client, "POST", TVD_BASE + "/download", TVD_BASE,
                     data={"tweet": link.url.split("?")[0].replace("x.com", "twitter.com"),
                           "csrfmiddlewaretoken": csrf.group(1), "gql": gql.group(1) if gql else ""},
-                    headers={"Referer": TVD_BASE + "/"}, follow_redirects=True)
+                    headers={"Referer": TVD_BASE + "/"})
                 response.raise_for_status()
                 urls = _tvd_urls(response.text)
                 source = "tvd"
@@ -1117,7 +1260,10 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 if not redirect:
                     message = str(payload.get("message") or payload.get("error") or "") if isinstance(payload, dict) else ""
                     return 0, message[:200] or "no usable media"
-                result = await client.get(urljoin(SAVETWT_BASE + "/", redirect),
+                safe_redirect = _same_origin_url(SAVETWT_BASE, redirect)
+                if not safe_redirect:
+                    return 0, "unsafe redirect target"
+                result = await client.get(safe_redirect,
                                           headers={"Referer": SAVETWT_BASE + "/"})
                 result.raise_for_status()
                 urls = _savetwt_urls(result.text)
@@ -1145,12 +1291,12 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                     urls = [(url, kind) for url, kind in urls if kind == "video"]
                 source = "snapsave"
             elif name == "tweeload" and link.platform == "x":
-                await client.get(TWELOAD_BASE + "/en", headers={"Referer": TWELOAD_BASE + "/"},
-                                   follow_redirects=True)
-                response = await client.post(TWELOAD_BASE + "/en/download",
+                await _safe_provider_request(client, "GET", TWELOAD_BASE + "/en", TWELOAD_BASE,
+                                             headers={"Referer": TWELOAD_BASE + "/"})
+                response = await _safe_provider_request(client, "POST", TWELOAD_BASE + "/en/download", TWELOAD_BASE,
                     data={"url": link.url.split("?")[0]},
                     headers={"Content-Type": "application/x-www-form-urlencoded",
-                             "Referer": TWELOAD_BASE + "/"}, follow_redirects=True)
+                             "Referer": TWELOAD_BASE + "/"})
                 response.raise_for_status()
                 urls = _tweeload_urls(response.text)
                 source = "tweeload"
@@ -1158,33 +1304,86 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 if not any(segment in urlsplit(link.url).path
                            for segment in ("/videos/", "/watch/", "/reel/")):
                     return 0, "video links only"
-                home = await client.get(GETVID_BASE + "/", follow_redirects=True)
+                home = await _safe_provider_request(client, "GET", GETVID_BASE + "/", GETVID_BASE)
                 home.raise_for_status()
                 token = re.search(r'name="_token" value="([^"]+)"', home.text)
                 if not token:
                     return 0, "no form token"
-                response = await client.post(GETVID_BASE + "/downloader",
+                response = await _safe_provider_request(client, "POST", GETVID_BASE + "/downloader", GETVID_BASE,
                     data={"_token": token.group(1), "url": link.url.split("?")[0]},
                     headers={"Origin": GETVID_BASE, "Referer": GETVID_BASE + "/",
-                             "Content-Type": "application/x-www-form-urlencoded"},
-                    follow_redirects=True)
+                             "Content-Type": "application/x-www-form-urlencoded"})
                 response.raise_for_status()
                 urls = _getfvid_urls(response.text)
                 source = "getfvid"
+            elif name == "facebed" and link.platform == "facebook":
+                parts = urlsplit(link.url)
+                if not (parts.hostname or "").lower().endswith("facebook.com"):
+                    return 0, "unsupported Facebook URL"
+                target_url = urlunsplit(("https", "www.facebed.com", parts.path, parts.query, ""))
+                response = await _safe_provider_request(
+                    client, "GET", target_url, FACEBED_BASE,
+                    headers={"User-Agent": DISCORDBOT_AGENT},
+                )
+                response.raise_for_status()
+                allow_img = any(seg in parts.path for seg in ("/photo", "/share/p/", "/posts/"))
+                urls = _og_embed_urls(response.text, "facebed", allow_image=allow_img)
+                source = "facebed"
+            elif name == "tnktok" and link.platform == "tiktok":
+                parts = urlsplit(link.url)
+                target_url = urlunsplit(("https", "tnktok.com", parts.path, "", ""))
+                response = await _safe_provider_request(
+                    client, "GET", target_url, TNKTOK_BASE,
+                    headers={"User-Agent": DISCORDBOT_AGENT},
+                )
+                response.raise_for_status()
+                urls = _og_embed_urls(response.text, "tnktok", allow_image=False)
+                source = "tnktok"
+            elif name == "savepin" and link.platform == "pinterest":
+                response = await _safe_provider_request(
+                    client, "GET", SAVEPIN_BASE + "/download.php", SAVEPIN_BASE,
+                    params={"url": link.url, "lang": "en", "type": "redirect"},
+                    headers={"Referer": SAVEPIN_BASE + "/"},
+                )
+                response.raise_for_status()
+                urls = _savepin_urls(response.text)
+                source = "savepin"
+            elif name == "x2twitter" and link.platform == "x":
+                response = await client.post(
+                    X2TWITTER_BASE + "/api/ajaxSearch",
+                    data={"q": link.url.split("?")[0], "lang": "en"},
+                    headers={"X-Requested-With": "XMLHttpRequest",
+                             "Origin": X2TWITTER_BASE, "Referer": X2TWITTER_BASE + "/"},
+                )
+                response.raise_for_status()
+                payload = response.json()
+                urls = _x2twitter_urls(payload.get("data") or "") if isinstance(payload, dict) and payload.get("status") == "ok" else []
+                source = "x2twitter"
+            elif name == "lovethreads" and link.platform == "threads":
+                response = await client.post(
+                    LOVETHREADS_BASE + "/api/ajaxSearch",
+                    data={"q": link.url.split("?")[0], "t": "media", "lang": "en"},
+                    headers={"X-Requested-With": "XMLHttpRequest",
+                             "Origin": LOVETHREADS_BASE, "Referer": LOVETHREADS_BASE + "/"},
+                )
+                response.raise_for_status()
+                payload = response.json()
+                urls = _indown_urls(payload.get("data") or "", "lovethreads") if isinstance(payload, dict) and payload.get("status") == "ok" else []
+                source = "lovethreads"
             elif name == "redditdownloader" and link.platform == "reddit":
                 # This form fetches the post server-side before answering, which
                 # can take longer than the shared web client's read timeout.
                 slow = httpx.Timeout(60, connect=10)
-                home = await client.get(REDDITDOWNLOADER_BASE + "/", follow_redirects=True, timeout=slow)
+                home = await _safe_provider_request(client, "GET", REDDITDOWNLOADER_BASE + "/", REDDITDOWNLOADER_BASE, timeout=slow)
                 home.raise_for_status()
                 token = re.search(r'name="csrf_token" value="([^"]+)"', home.text)
                 if not token:
                     return 0, "no form token"
-                response = await client.post(REDDITDOWNLOADER_BASE + "/",
+                response = await _safe_provider_request(client, "POST", REDDITDOWNLOADER_BASE + "/", REDDITDOWNLOADER_BASE,
                     data={"csrf_token": token.group(1), "url": link.url.split("?")[0]},
                     headers={"Referer": REDDITDOWNLOADER_BASE + "/",
                              "Content-Type": "application/x-www-form-urlencoded"},
-                    follow_redirects=True, timeout=slow)
+                    timeout=slow)
                 response.raise_for_status()
                 urls = _redditdownloader_urls(response.text)
                 source = "redditdownloader"
@@ -1202,8 +1401,10 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 urls = _streamabledl_urls(response.json())
                 source = "streamabledl"
             elif name == "weibovideo" and link.platform in {"weibo", "douyin"}:
-                response = await client.get(
+                response = await _safe_provider_request(
+                    client, "GET",
                     WEIBOVIDEO_BASE + "/api/parse.php",
+                    WEIBOVIDEO_BASE,
                     params={"url": link.url},
                     headers={"Accept": "application/json", "Referer": WEIBOVIDEO_BASE + "/"},
                 )
@@ -1214,19 +1415,19 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 # The Laravel form resolves the post server-side; give it the
                 # same generous read budget as the Reddit form.
                 slow = httpx.Timeout(60, connect=10)
-                home = await client.get(SNAPDOUYIN_BASE + "/", follow_redirects=True, timeout=slow)
+                home = await _safe_provider_request(client, "GET", SNAPDOUYIN_BASE + "/", SNAPDOUYIN_BASE, timeout=slow)
                 home.raise_for_status()
                 token = re.search(r'name="_token" value="([^"]+)"', home.text)
                 if not token:
                     return 0, "no form token"
-                response = await client.post(SNAPDOUYIN_BASE + "/download",
+                response = await _safe_provider_request(client, "POST", SNAPDOUYIN_BASE + "/download", SNAPDOUYIN_BASE,
                     data={"_token": token.group(1), "tool": "video",
                           "language": "en", "url": link.url.split("?")[0]},
                     headers={"Accept": "application/json",
                              "X-Requested-With": "XMLHttpRequest",
                              "Origin": SNAPDOUYIN_BASE,
                              "Referer": SNAPDOUYIN_BASE + "/"},
-                    follow_redirects=True, timeout=slow)
+                    timeout=slow)
                 response.raise_for_status()
                 urls = _snapdouyin_urls(response.json())
                 source = "snapdouyin"
@@ -1288,6 +1489,6 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
             if count != len(urls):
                 return 0, f"incomplete gallery ({count}/{len(urls)}); media may exceed upload limit"
             return count, ""
-    except (httpx.HTTPError, ValueError, TypeError, KeyError, OSError) as exc:
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, OverflowError, OSError) as exc:
         LOG.info("Web provider %s failed for %s: %s", name, link.platform, exc)
         return 0, str(exc)[:200]

@@ -69,6 +69,8 @@ MEDIA_HOSTS = {
     "savetwt": ("savetwt.com",),
     "snapsave": ("rapidcdn.app", "snapcdn.app"),
     "tweeload": ("acxcdn.com", "twimg.com"),
+    "x2twitter": ("snapcdn.app", "rapidcdn.app", "twimg.com"),
+    "lovethreads": ("snapcdn.app", "rapidcdn.app", "cdninstagram.com", "fbcdn.net"),
     "tikdownloader": ("snapcdn.app", "rapidcdn.app", "tiktokcdn.com", "tiktokcdn-us.com",
                       "tiktokcdn-eu.com", "tokcdn.com", "tiktokv.com", "byteoversea.com",
                       "zjcdn.com", "douyinvod.com", "douyinpic.com"),
@@ -76,6 +78,9 @@ MEDIA_HOSTS = {
                 "tiktokcdn-eu.com", "tokcdn.com", "tiktokv.com", "byteoversea.com",
                 "zjcdn.com", "douyinvod.com", "douyinpic.com"),
     "getfvid": ("fbcdn.net", "fbsbx.com"),
+    "facebed": ("fbcdn.net", "fbsbx.com", "facebed.com"),
+    "tnktok": ("tnktok.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com",
+               "tiktokv.com", "tiktok.com", "byteoversea.com"),
     "redditdownloader": ("redditdownloader.com", "acxcdn.com", "redd.it", "redditmedia.com"),
     "streamabledl": ("streamable.com",),
     "snapdouyin": ("douyinvod.com", "douyinpic.com", "douyin.com"),
@@ -84,6 +89,14 @@ MEDIA_HOSTS = {
     "weibo": ("sinaimg.cn", "weibocdn.com", "weibo.com"),
     "spotify": ("scdn.co",),
     "bluesky": ("cdn.bsky.app", "cdn.bsky.social"),
+    "pinterest": ("pinimg.com",),
+    "savepin": ("pinimg.com", "savepin.app"),
+    "vimeo": ("vimeocdn.com", "vimeo.com"),
+    "twitch": ("twitchcdn.net", "twitch.tv", "cloudfront.net"),
+    "tumblr": ("media.tumblr.com", "tumblr.com"),
+    "snapchat": ("sc-cdn.net", "snapchat.com"),
+    "loom": ("cdn.loom.com", "loom.com"),
+    "bilibili": ("bilivideo.com", "bilivideo.cn", "hdslb.com", "akamaized.net"),
 }
 
 
@@ -115,7 +128,11 @@ async def _stream(client: httpx.AsyncClient, url: str, platform: str, output: Pa
             headers = {"Referer": "https://weibo.com/"}
         elif host.endswith("douyinvod.com") or host.endswith("snssdk.com"):
             headers = {"Referer": "https://www.douyin.com/"}
-        async with client.stream("GET", url, headers=headers) as response:
+        elif host.endswith("bilivideo.com") or host.endswith("bilivideo.cn") or host.endswith("hdslb.com"):
+            headers = {"Referer": "https://www.bilibili.com/"}
+        elif host.endswith("vimeocdn.com"):
+            headers = {"Referer": "https://vimeo.com/"}
+        async with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
             if response.is_redirect:
                 location = response.headers.get("location")
                 if not location:
@@ -178,8 +195,12 @@ async def _stream_items(client: httpx.AsyncClient, urls: list[tuple[str, str]], 
 
 async def _facebook_page(client: httpx.AsyncClient, url: str) -> str:
     for _ in range(4):
-        host = (urlsplit(url).hostname or "").lower()
-        if not (host == "fb.watch" or host.endswith(".fb.watch") or host == "facebook.com" or host.endswith(".facebook.com")):
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower().rstrip(".")
+        if (parts.scheme != "https" or parts.username or parts.password
+                or parts.port not in {None, 443}
+                or not (host == "fb.watch" or host.endswith(".fb.watch")
+                        or host == "facebook.com" or host.endswith(".facebook.com"))):
             raise ValueError("Facebook dışı yönlendirme")
         response = await client.get(url)
         if response.is_redirect:
@@ -359,25 +380,25 @@ def facebook_media_urls(page: str, path: str) -> list[tuple[str, str]]:
         if match:
             raw = match.group(1)
             try:
-                url = bytes(raw, "utf-8").decode("unicode_escape")
-            except UnicodeError:
+                url = json.loads('"' + raw + '"')
+            except json.JSONDecodeError:
                 continue
             url = html.unescape(url.replace("\\/", "/"))
             if allowed_media_url(url, "facebook"):
                 found.append((url, "video"))
                 break
-    parser = _Meta()
-    parser.feed(page)
     if not found:
+        parser = _Meta()
+        parser.feed(page)
         for key in ("og:video:secure_url", "og:video"):
             url = parser.values.get(key)
             if url and allowed_media_url(url, "facebook"):
                 found.append((url, "video"))
                 break
-    if not found and ("/photo" in path or "/share/p/" in path or "/posts/" in path):
-        url = parser.values.get("og:image")
-        if url and allowed_media_url(url, "facebook"):
-            found.append((url, "photo"))
+        if not found and ("/photo" in path or "/share/p/" in path or "/posts/" in path):
+            url = parser.values.get("og:image")
+            if url and allowed_media_url(url, "facebook"):
+                found.append((url, "photo"))
     return found
 
 
@@ -488,13 +509,21 @@ def weibo_status_id(link: PostLink) -> str:
     return segments[-1] if segments else ""
 
 
-async def _prime_weibo_visitor(client: httpx.AsyncClient, link: PostLink) -> None:
+_WEIBO_VISITOR_PRIMED_AT: dict[int, float] = {}
+_WEIBO_VISITOR_TTL = 600.0
+
+
+async def _prime_weibo_visitor(client: httpx.AsyncClient, link: PostLink, *, force: bool = False) -> None:
     """Mint the anonymous visitor cookies the public ajax API requires.
 
     ``statuses/show`` answers ``ok: -100`` without them. The shared client
-    keeps the cookies for the following request on the same connection pool.
-    A failure here is not fatal: the caller still tries the API once.
+    keeps the cookies for the following request on the same connection pool;
+    skip re-priming for 10 minutes unless forced after an ``ok: -100`` reply.
     """
+    now = time.monotonic()
+    key = id(client)
+    if not force and now - _WEIBO_VISITOR_PRIMED_AT.get(key, 0.0) < _WEIBO_VISITOR_TTL:
+        return
     try:
         response = await client.post(
             "https://passport.weibo.com/visitor/genvisitor2",
@@ -516,6 +545,7 @@ async def _prime_weibo_visitor(client: httpx.AsyncClient, link: PostLink) -> Non
                     "url": link.url},
             headers={"Referer": "https://weibo.com/"})
         response.raise_for_status()
+        _WEIBO_VISITOR_PRIMED_AT[key] = now
     except (httpx.HTTPError, ValueError, TypeError) as exc:
         LOG.info("Weibo visitor cookie flow failed: %s", exc)
 
@@ -529,8 +559,7 @@ async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple
             # The video CDN answers 403 without a weibo.com Referer.
             headers["Referer"] = "https://weibo.com/"
         async with shared_client(timeout=timeout, follow_redirects=False, trust_env=False,
-                                     headers=headers,
-                                     transport=httpx.AsyncHTTPTransport(retries=2)) as client:
+                                     headers=headers, retries=2) as client:
             if link.platform == "x":
                 post = await fetch_post(link.post_id or "", enrich_quotes=False)
                 urls = x_media_urls(post) if post else []
@@ -557,6 +586,8 @@ async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple
                 page = await _facebook_page(client, link.url)
                 urls = facebook_media_urls(page, urlsplit(link.url).path)
             elif link.platform == "streamable":
+                if not link.post_id or not re.fullmatch(r"[A-Za-z0-9]+", link.post_id):
+                    return 0, "unsupported Streamable URL"
                 response = await client.get(f"https://api.streamable.com/videos/{link.post_id}")
                 response.raise_for_status()
                 variants = response.json().get("files") or {}
@@ -605,7 +636,148 @@ async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple
                     params={"id": status_id, "isGetLongText": "true"},
                     headers={"Accept": "application/json", "Referer": "https://weibo.com/"})
                 response.raise_for_status()
-                urls = weibo_media_urls(response.json(), max_bytes)
+                data = response.json()
+                if isinstance(data, dict) and data.get("ok") == -100:
+                    await _prime_weibo_visitor(client, link, force=True)
+                    response = await client.get(
+                        "https://weibo.com/ajax/statuses/show",
+                        params={"id": status_id, "isGetLongText": "true"},
+                        headers={"Accept": "application/json", "Referer": "https://weibo.com/"})
+                    response.raise_for_status()
+                    data = response.json()
+                urls = weibo_media_urls(data, max_bytes)
+            elif link.platform == "vimeo":
+                match = re.search(r"/(?:video/)?(\d+)", urlsplit(link.url).path)
+                if not match:
+                    return 0, "unsupported Vimeo URL"
+                response = await client.get(
+                    f"https://player.vimeo.com/video/{match.group(1)}/config",
+                    headers={"Referer": "https://vimeo.com/"},
+                )
+                response.raise_for_status()
+                prog = (response.json().get("request") or {}).get("files", {}).get("progressive") or []
+                candidates = [
+                    (int(item.get("height") or 0), item["url"])
+                    for item in prog
+                    if isinstance(item, dict) and isinstance(item.get("url"), str)
+                    and allowed_media_url(item["url"], "vimeo")
+                ]
+                candidates.sort(key=lambda pair: pair[0], reverse=True)
+                urls = [(candidates[0][1], "video")] if candidates else []
+            elif link.platform == "twitch":
+                parts = urlsplit(link.url)
+                clip_match = (
+                    re.fullmatch(r"/([A-Za-z0-9_-]+)/?", parts.path)
+                    if (parts.hostname or "").lower() == "clips.twitch.tv"
+                    else re.search(r"/clip/([A-Za-z0-9_-]+)", parts.path)
+                )
+                if not clip_match:
+                    return 0, "clips only"
+                gql = {
+                    "operationName": "VideoAccessToken_Clip",
+                    "variables": {"slug": clip_match.group(1)},
+                    "extensions": {
+                        "persistedQuery": {
+                            "version": 1,
+                            "sha256Hash": "36b89d2507fce29e5ca551df756d27c1cfe079e2609642b4390aa4c35796eb11",
+                        }
+                    },
+                }
+                response = await client.post(
+                    "https://gql.twitch.tv/gql",
+                    json=gql,
+                    headers={"Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko"},
+                )
+                response.raise_for_status()
+                clip = ((response.json().get("data") or {}).get("clip")) or {}
+                token = clip.get("playbackAccessToken") or {}
+                qualities = clip.get("videoQualities") or []
+                urls = []
+                if qualities and isinstance(token.get("signature"), str) and isinstance(token.get("value"), str):
+                    best = max(
+                        (q for q in qualities if isinstance(q, dict) and isinstance(q.get("sourceURL"), str)),
+                        key=lambda q: int(re.sub(r"\D", "", str(q.get("quality") or "0")) or 0),
+                        default=None,
+                    )
+                    if best:
+                        signed = str(client.build_request(
+                            "GET", best["sourceURL"],
+                            params={"sig": token["signature"], "token": token["value"]},
+                        ).url)
+                        if allowed_media_url(signed, "twitch"):
+                            urls = [(signed, "video")]
+            elif link.platform == "loom":
+                match = re.search(r"/(?:share|embed)/([A-Za-z0-9]+)", urlsplit(link.url).path)
+                if not match:
+                    return 0, "unsupported Loom URL"
+                response = await client.post(
+                    f"https://www.loom.com/api/campaigns/sessions/{match.group(1)}/transcoded-url"
+                )
+                response.raise_for_status()
+                candidate = (response.json() or {}).get("url")
+                urls = [(candidate, "video")] if isinstance(candidate, str) and allowed_media_url(candidate, "loom") else []
+            elif link.platform == "bilibili":
+                match = re.search(r"/video/(BV[A-Za-z0-9]+)", urlsplit(link.url).path, re.IGNORECASE)
+                if not match:
+                    return 0, "unsupported Bilibili URL"
+                bvid = match.group(1)
+                view = await client.get("https://api.bilibili.com/x/web-interface/view", params={"bvid": bvid})
+                view.raise_for_status()
+                cid = ((view.json().get("data")) or {}).get("cid")
+                if not cid:
+                    return 0, "no usable media"
+                play = await client.get(
+                    "https://api.bilibili.com/x/player/playurl",
+                    params={"bvid": bvid, "cid": cid, "qn": 64, "fnval": 1, "platform": "html5"},
+                )
+                play.raise_for_status()
+                durl = ((play.json().get("data")) or {}).get("durl") or []
+                candidate = durl[0].get("url") if durl and isinstance(durl[0], dict) else None
+                if isinstance(candidate, str) and candidate.startswith("http://"):
+                    candidate = "https://" + candidate[len("http://"):]
+                urls = [(candidate, "video")] if isinstance(candidate, str) and allowed_media_url(candidate, "bilibili") else []
+            elif link.platform == "pinterest":
+                response = await client.get(link.url)
+                response.raise_for_status()
+                page = response.text[:3_000_000]
+                mp4s = [u for u in re.findall(r'https://v\d*\.pinimg\.com/videos/[^"\'\\<>]+\.mp4', page)
+                        if allowed_media_url(u, "pinterest")]
+                if mp4s:
+                    urls = [(mp4s[0], "video")]
+                else:
+                    imgs = [u for u in re.findall(r'https://i\.pinimg\.com/originals/[^"\'\\<>]+\.(?:jpg|jpeg|png|webp|gif)', page)
+                            if allowed_media_url(u, "pinterest")]
+                    urls = [(imgs[0], "photo")] if imgs else []
+            elif link.platform == "tumblr":
+                response = await client.get(link.url)
+                response.raise_for_status()
+                page = response.text[:3_000_000]
+                vids = [u for u in re.findall(r'https://va\.media\.tumblr\.com/[^"\'\\<>]+\.mp4', page)
+                        if allowed_media_url(u, "tumblr")]
+                if vids:
+                    urls = [(vids[0], "video")]
+                else:
+                    parser = _Meta()
+                    parser.feed(page)
+                    candidate = parser.values.get("og:video") or parser.values.get("og:video:secure_url")
+                    if candidate and allowed_media_url(candidate, "tumblr"):
+                        urls = [(candidate, "video")]
+                    else:
+                        img = parser.values.get("og:image")
+                        urls = [(img, "photo")] if img and allowed_media_url(img, "tumblr") else []
+            elif link.platform == "snapchat":
+                response = await client.get(link.url)
+                response.raise_for_status()
+                page = response.text[:3_000_000]
+                parser = _Meta()
+                parser.feed(page)
+                candidate = parser.values.get("og:video") or parser.values.get("og:video:secure_url")
+                if candidate and allowed_media_url(candidate, "snapchat"):
+                    urls = [(candidate, "video")]
+                else:
+                    mp4s = [u for u in re.findall(r'https://[a-z0-9.-]*sc-cdn\.net/[^"\'\\<>]+\.mp4[^"\'\\<>]*', page)
+                            if allowed_media_url(u, "snapchat")]
+                    urls = [(mp4s[0], "video")] if mp4s else []
             else:
                 return 0, "unsupported platform"
             count = await _stream_items(client, urls, link.platform, folder, max_bytes, "direct")
@@ -627,6 +799,8 @@ def vx_media_urls(data: dict) -> list[tuple[str, str]]:
 
 
 async def download_vxtwitter(post_id: str, folder: Path, max_bytes: int) -> tuple[int, str]:
+    if not post_id or not re.fullmatch(r"\d+", post_id):
+        return 0, "unsupported X URL"
     try:
         async with shared_client(timeout=httpx.Timeout(30, connect=5), follow_redirects=False, trust_env=False,
                                      headers={"User-Agent": USER_AGENT}) as client:

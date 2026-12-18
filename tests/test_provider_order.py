@@ -23,7 +23,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertFalse(looks_private("zaman aşımı"))
 
     def test_provider_routes(self):
-        expected = {"instagram": 11, "facebook": 7, "reddit": 6, "x": 9, "tiktok": 9}
+        expected = {"instagram": 11, "facebook": 8, "reddit": 6, "x": 10, "tiktok": 10}
         for platform, base_count in expected.items():
             with self.subTest(platform=platform):
                 self.assertEqual(len(provider_order(platform)), base_count)
@@ -37,10 +37,12 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertEqual(provider_order("reddit")[-1], "direct")
 
     def test_added_platforms_have_real_routes(self):
-        self.assertEqual(provider_order("threads"), ("threadsdl", "threadster", "ctweb", "threads-page", "yt-dlp", "vette"))
+        self.assertEqual(provider_order("threads"), ("lovethreads", "threadsdl", "threadster", "ctweb", "threads-page", "yt-dlp", "vette"))
         self.assertIn("fastdl", provider_order("instagram"))
         self.assertIn("ssstik", provider_order("tiktok"))
+        self.assertIn("tnktok", provider_order("tiktok"))
         self.assertIn("snaptik", provider_order("tiktok"))
+        self.assertIn("x2twitter", provider_order("x"))
         self.assertIn("tvd", provider_order("x"))
         self.assertIn("savetwt", provider_order("x"))
         self.assertIn("tweeload", provider_order("x"))
@@ -53,6 +55,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertNotIn("tiktokio", provider_order("tiktok"))
         self.assertEqual(provider_order("douyin"), ("direct", "weibovideo", "snapdouyin", "tikdownloader", "savetik", "yt-dlp"))
         self.assertIn("getfvid", provider_order("facebook"))
+        self.assertIn("facebed", provider_order("facebook"))
         self.assertEqual(provider_order("weibo"), ("direct", "weibovideo", "gallery-dl", "yt-dlp"))
         self.assertEqual(provider_order("streamable", cobalt_enabled=True),
                          ("direct", "cobalt", "streamabledl", "yt-dlp"))
