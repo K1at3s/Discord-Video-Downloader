@@ -22,7 +22,11 @@ def _same_instance(media_url: str, api_url: str) -> bool:
     try:
         media = urlsplit(media_url)
         api = urlsplit(api_url)
-        return media.scheme == api.scheme and media.hostname == api.hostname and media.port == api.port and not media.username and not media.password
+        default_ports = {"http": 80, "https": 443}
+        media_port = media.port or default_ports.get(media.scheme)
+        api_port = api.port or default_ports.get(api.scheme)
+        return (media.scheme == api.scheme and media.hostname == api.hostname
+                and media_port == api_port and not media.username and not media.password)
     except ValueError:
         return False
 
@@ -49,14 +53,18 @@ async def _stream_file(client: httpx.AsyncClient, url: str, output: Path, api_ur
             # Reject oversize media before downloading a single byte.
             return False
         size = 0
-        with output.open("wb") as destination:
-            async for chunk in response.aiter_bytes(64 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    destination.close()
-                    output.unlink(missing_ok=True)
-                    return False
-                destination.write(chunk)
+        try:
+            with output.open("wb") as destination:
+                async for chunk in response.aiter_bytes(64 * 1024):
+                    size += len(chunk)
+                    if size > max_bytes:
+                        destination.close()
+                        output.unlink(missing_ok=True)
+                        return False
+                    destination.write(chunk)
+        except BaseException:
+            output.unlink(missing_ok=True)
+            raise
     if size == 0:
         output.unlink(missing_ok=True)
         return False

@@ -47,8 +47,9 @@ async def deliver_youtube(bot, source_message, link: PostLink, choice: str,
             )
             if choice == "mp3":
                 title, author = await meta_task if meta_task else (None, None)
-                file = file.rename(file.with_name(
-                    song_filename(author, title, fallback=file.stem)))
+                target = file.with_name(song_filename(author, title, fallback=file.stem))
+                if file != target:
+                    file = file.replace(target)
                 delivered_label = f"MP3 · {file.stem}"
                 from .bot import source_button
                 # Delivered as a normal attachment, not inside a media card.
@@ -58,7 +59,9 @@ async def deliver_youtube(bot, source_message, link: PostLink, choice: str,
                 height = await video_height(file)
                 if height:
                     delivered_label = f"{height}p video (en fazla {choice}p seçildi)"
-                    file = file.rename(file.with_name(f"youtube_{height}p.mp4"))
+                    target = file.with_name(f"youtube_{height}p.mp4")
+                    if file != target:
+                        file = file.replace(target)
                     if height < int(choice):
                         LOG.info("YouTube %sp requested, %sp delivered via %s within upload limit",
                                  choice, height, provider)
@@ -183,7 +186,8 @@ class YoutubeChoiceView(discord.ui.LayoutView):
         if prompt:
             retry = YoutubeChoiceView(bot=self.bot, source_message=self.source_message,
                                       link=self.link, title=self.title,
-                                      request_id=self.request_id)
+                                      request_id=self.request_id,
+                                      upload_limit=self.upload_limit)
             retry.prompt_message = prompt
             try:
                 await prompt.edit(view=retry)

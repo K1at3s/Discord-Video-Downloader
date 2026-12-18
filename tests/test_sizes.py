@@ -95,13 +95,15 @@ class SizesTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_estimate_urls_max_urls_break(self):
         fake = FakeClient([FakeResponse(200, {"content-length": "10"})])
-        with patch("media_bot.sizes.shared_client", return_value=fake):
+        with patch("media_bot.sizes.shared_client", return_value=fake), \
+             patch("media_bot.sizes.ensure_public_url", return_value=True):
             total = await estimate_urls_bytes(["https://a/1", "https://a/2", "https://a/3"], max_urls=1)
         self.assertEqual(total, 10)
 
     async def test_estimate_urls_bytes(self):
         fake = FakeClient([FakeResponse(200, {"content-length": "10"}), FakeResponse(200, {"content-length": "20"})])
-        with patch("media_bot.sizes.shared_client", return_value=fake):
+        with patch("media_bot.sizes.shared_client", return_value=fake), \
+             patch("media_bot.sizes.ensure_public_url", return_value=True):
             total = await estimate_urls_bytes(["https://a/1", "https://a/1", "", "https://a/2"], max_urls=10)
         self.assertEqual(total, 30)
 

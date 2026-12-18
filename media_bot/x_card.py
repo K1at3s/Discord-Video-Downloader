@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 import logging
 import re
@@ -42,6 +43,7 @@ def _remember_post(post_id: str, post: dict, *, enrich_quotes: bool) -> None:
     _X_POST_CACHE[post_id] = (now, post, enrich_quotes)
 
 
+@functools.lru_cache(maxsize=32)
 def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = (
         [r"C:\Windows\Fonts\segoeuib.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
@@ -311,10 +313,12 @@ async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None
     cached = _cached_post(post_id, enrich_quotes=enrich_quotes)
     if cached is not None:
         return cached
-    sources = (
+    primary_sources = (
         ("X Syndication", "https://cdn.syndication.twimg.com/tweet-result"),
         ("VxTwitter", f"https://api.vxtwitter.com/i/status/{post_id}"),
         ("FxEmbed v2", f"https://api.fxtwitter.com/2/status/{post_id}"),
+    )
+    fallback_sources = (
         ("FxEmbed", f"https://api.fxtwitter.com/status/{post_id}"),
         ("FxEmbed i", f"https://api.fxtwitter.com/i/status/{post_id}"),
         ("FixupX v2", f"https://api.fixupx.com/2/status/{post_id}"),
@@ -323,30 +327,42 @@ async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None
     )
     merged: dict | None = None
     # FxEmbed requires an identifying User-Agent for its public API.
-    async with shared_client(timeout=10, follow_redirects=False,
+    async with shared_client(timeout=10, follow_redirects=False, trust_env=False,
                             headers={"User-Agent": "DiscordVideoBot/1.0"}) as client:
-        for name, url in sources:
+        async def _query(name: str, url: str) -> dict | None:
             try:
                 params = {"id": post_id, "token": "0", "lang": "tr"} if name == "X Syndication" else None
                 response = await client.get(url, params=params)
                 response.raise_for_status()
                 payload = response.json()
                 if not isinstance(payload, dict):
-                    continue
+                    return None
                 if name == "X Syndication":
-                    post = normalize_syndication(payload)
-                elif name == "VxTwitter":
-                    post = normalize_vxtwitter(payload)
-                elif name == "ReactTweet":
+                    return normalize_syndication(payload)
+                if name == "VxTwitter":
+                    return normalize_vxtwitter(payload)
+                if name == "ReactTweet":
                     tweet = payload.get("data") if isinstance(payload.get("data"), dict) else payload
-                    post = normalize_syndication(tweet) if isinstance(tweet, dict) else None
-                else:
-                    fx = payload.get("tweet") or payload.get("status") or payload
-                    post = normalize_fxtwitter(fx) if isinstance(fx, dict) else None
+                    return normalize_syndication(tweet) if isinstance(tweet, dict) else None
+                fx = payload.get("tweet") or payload.get("status") or payload
+                return normalize_fxtwitter(fx) if isinstance(fx, dict) else None
+            except (httpx.HTTPError, ValueError, TypeError, OverflowError, OSError) as exc:
+                LOG.info("%s metadata unavailable for %s: %s", name, post_id, exc)
+                return None
+
+        for post in await asyncio.gather(*(_query(name, url) for name, url in primary_sources)):
+            if isinstance(post, dict) and post.get("text"):
+                merged = _merge_post(merged, post)
+
+        needs_fallback = (
+            merged is None
+            or not merged.get("text")
+            or (not enrich_quotes and not (merged.get("media") or {}).get("all"))
+        )
+        if needs_fallback:
+            for post in await asyncio.gather(*(_query(name, url) for name, url in fallback_sources)):
                 if isinstance(post, dict) and post.get("text"):
                     merged = _merge_post(merged, post)
-            except (httpx.HTTPError, ValueError, TypeError) as exc:
-                LOG.info("%s metadata unavailable for %s: %s", name, post_id, exc)
 
         if merged is None:
             return None
@@ -374,12 +390,15 @@ async def _avatar(url: str | None) -> Image.Image | None:
     if not url or not re.fullmatch(r"https://pbs\.twimg\.com/[^\s]+", url):
         return None
     try:
-        async with shared_client(timeout=8, follow_redirects=False) as client:
+        async with shared_client(timeout=8, follow_redirects=False, trust_env=False) as client:
             response = await client.get(url)
             response.raise_for_status()
             if len(response.content) > 2_000_000:
                 return None
-        image = Image.open(io.BytesIO(response.content)).convert("RGB")
+        image = Image.open(io.BytesIO(response.content))
+        if image.width * image.height > 40_000_000:
+            return None
+        image = image.convert("RGB")
         return ImageOps.fit(image, (96, 96))
     except (httpx.HTTPError, OSError):
         return None

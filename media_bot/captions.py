@@ -105,7 +105,9 @@ def _reddit_id(url: str) -> str | None:
 
 async def _fetch(link: PostLink, route: str, cookie_file: Path | None = None) -> str | None:
     threads_page = link.platform == "threads" and route == "page"
-    headers = CONTENT_HEADERS if threads_page else None
+    headers = CONTENT_HEADERS if threads_page else (
+        {"User-Agent": "DiscordVideoBot/1.0 (public caption)"} if route == "reddit" else None
+    )
     cookies = _threads_cookies(cookie_file) if threads_page else None
     async with shared_client(timeout=TIMEOUT, follow_redirects=False, trust_env=False,
                                  headers=headers, cookies=cookies) as client:
@@ -173,9 +175,21 @@ async def _gallery_caption(link: PostLink, cookie_file: Path) -> str | None:
     try:
         output, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
     except TimeoutError:
-        proc.kill()
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
         await proc.communicate()
         return None
+    except asyncio.CancelledError:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        await proc.communicate()
+        raise
     if proc.returncode != 0:
         return None
     return _clean(output.decode("utf-8", "replace"))

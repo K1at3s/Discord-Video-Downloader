@@ -62,10 +62,10 @@ async def _bench_one(link: PostLink, max_bytes: int, index: int) -> dict:
                 cookie_file=None, cobalt_url=None, cobalt_key=None,
                 gallery_rs_path=None, user_id=None,
             )
-        result["ok"] = True
-        result["provider"] = provider
-        result["files"] = len(files)
-        result["bytes"] = sum(p.stat().st_size for p in files if p.is_file())
+            result["ok"] = True
+            result["provider"] = provider
+            result["files"] = len(files)
+            result["bytes"] = sum(p.stat().st_size for p in files if p.is_file())
     except Exception as exc:  # noqa: BLE001 - raporlama amacıyla yakala
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
@@ -146,8 +146,12 @@ async def main(argv: list[str] | None = None) -> int:
         return 2
 
     LOG.info("%d bağlantı ölçülecek", len(links))
-    results = [await _bench_one(link, args.max_bytes, i)
-               for i, link in enumerate(links, 1)]
+    from media_bot.http import close_shared_clients
+    try:
+        results = [await _bench_one(link, args.max_bytes, i)
+                   for i, link in enumerate(links, 1)]
+    finally:
+        await close_shared_clients()
     summary = _summarise(results)
     report = {"summary": summary, "results": results}
 

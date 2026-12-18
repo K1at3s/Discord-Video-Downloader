@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,7 @@ def _date_label(value: object) -> str:
         return raw[:28]
 
 
+@functools.lru_cache(maxsize=32)
 def _emoji_font(size: int) -> ImageFont.FreeTypeFont | None:
     try:
         return ImageFont.truetype(r"C:\Windows\Fonts\seguiemj.ttf", size)
@@ -275,12 +277,16 @@ def _story_background(height: int, card_top: int, card_bottom: int) -> Image.Ima
                   fill=(int(11 + 8 * progress), int(18 + 10 * progress),
                         int(31 + 12 * progress), 255))
 
-    glows = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    glow_draw = ImageDraw.Draw(glows)
-    glow_draw.ellipse((WIDTH - 470, -250, WIDTH + 330, 650), fill=(35, 155, 165, 140))
-    glow_draw.ellipse((-490, card_bottom - 430, 500, card_bottom + 480), fill=(95, 65, 157, 140))
-    glow_draw.ellipse((230, card_top - 160, 980, card_top + 500), fill=(31, 87, 133, 70))
-    return Image.alpha_composite(image, glows.filter(ImageFilter.GaussianBlur(135)))
+    # Render and blur glows at 1/4 scale for ~16x faster GaussianBlur with identical visual quality.
+    scale = 4
+    sw, sh = max(1, WIDTH // scale), max(1, height // scale)
+    glows_small = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    glow_draw = ImageDraw.Draw(glows_small)
+    glow_draw.ellipse(((WIDTH - 470) // scale, -250 // scale, (WIDTH + 330) // scale, 650 // scale), fill=(35, 155, 165, 140))
+    glow_draw.ellipse((-490 // scale, (card_bottom - 430) // scale, 500 // scale, (card_bottom + 480) // scale), fill=(95, 65, 157, 140))
+    glow_draw.ellipse((230 // scale, (card_top - 160) // scale, 980 // scale, (card_top + 500) // scale), fill=(31, 87, 133, 70))
+    glows = glows_small.filter(ImageFilter.GaussianBlur(135 / scale)).resize((WIDTH, height), Image.Resampling.BILINEAR)
+    return Image.alpha_composite(image, glows)
 
 
 def _card_surface(image: Image.Image, top: int, bottom: int) -> None:

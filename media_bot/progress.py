@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
 
@@ -35,19 +36,30 @@ class ProgressReporter:
         self.estimate: int | None = None
         self._last_edit = 0.0
         self._last_text = ""
+        self._done = False
+        self._lock = asyncio.Lock()
 
     @property
     def enabled(self) -> bool:
         return self.status_message is not None and getattr(self.status_message, "edit", None) is not None
 
-    async def _edit(self, text: str) -> None:
-        if not self.enabled or text == self._last_text:
+    async def _edit(self, text: str, *, final: bool = False) -> None:
+        if not self.enabled:
             return
-        try:
-            await self.status_message.edit(content=text)
-            self._last_text = text
-        except (discord.HTTPException, AttributeError, TypeError):
-            pass
+        async with self._lock:
+            if self._done and not final:
+                return
+            if text == self._last_text:
+                if final:
+                    self._done = True
+                return
+            try:
+                await self.status_message.edit(content=text)
+                self._last_text = text
+                if final:
+                    self._done = True
+            except (discord.HTTPException, AttributeError, TypeError):
+                pass
 
     async def downloading(self, *, force: bool = False) -> None:
         now = time.monotonic()
@@ -90,4 +102,4 @@ class ProgressReporter:
         await self._edit(text)
 
     async def done(self, count: int) -> None:
-        await self._edit(i18n.t("files_sent", self.locale, count=count))
+        await self._edit(i18n.t("files_sent", self.locale, count=count), final=True)

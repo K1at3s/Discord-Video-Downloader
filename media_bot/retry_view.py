@@ -9,6 +9,7 @@ from pathlib import Path
 import discord
 
 from . import i18n
+from .guild_settings import SETTINGS
 from .links import PostLink
 from .maintenance import MAINTENANCE
 from .request_log import REQUESTS
@@ -33,6 +34,7 @@ class RetryView(discord.ui.View):
         self.bot = bot
         self.source_message = source_message
         self.link = link
+        self._in_flight = False
         self.add_item(RetryButton())
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -54,6 +56,9 @@ class RetryView(discord.ui.View):
                 child.disabled = disabled
 
     async def retry(self, interaction: discord.Interaction) -> None:
+        if self._in_flight:
+            return
+        self._in_flight = True
         await interaction.response.defer()
         self._set_disabled(True)
         try:
@@ -61,15 +66,41 @@ class RetryView(discord.ui.View):
         except discord.HTTPException:
             pass
 
+        locale = i18n.locale_for_message(self.source_message)
+        guild_settings = SETTINGS.get(getattr(self.source_message.guild, "id", 0))
+        if not guild_settings.platform_enabled(self.link.platform):
+            self._in_flight = False
+            try:
+                await interaction.followup.send(
+                    i18n.t("platform_disabled", locale, platform=self.link.platform.upper()),
+                    ephemeral=True,
+                )
+            except discord.HTTPException:
+                pass
+            return
+
         outcome = "failure"
         files: list[Path] = []
         detail = "retry"
+        pending_target = None
+        precomputed_bytes: int | None = None
         started = time.monotonic()
         try:
-            result = await self.bot._handle_link(self.source_message, self.link)
+            slots = getattr(self.bot, "job_slots", None)
+            if slots is not None:
+                async with slots.slot(interaction.user.id):
+                    result = await self.bot._handle_link(self.source_message, self.link)
+            else:
+                result = await self.bot._handle_link(self.source_message, self.link)
             if isinstance(result, tuple):
                 outcome = result[0]
                 files = result[1]
+                if len(result) > 2:
+                    third = result[2]
+                    if isinstance(third, int) and not hasattr(third, "request_id"):
+                        precomputed_bytes = third
+                    else:
+                        pending_target = third
             elif result in {"success", "failure", "pending", "skipped"}:
                 outcome = result
             else:
@@ -82,7 +113,13 @@ class RetryView(discord.ui.View):
             LOG.exception("Retry failed for %s", self.link.url)
             detail = "exception"
         finally:
-            REQUESTS.record(
+            self._in_flight = False
+            total_bytes = (
+                precomputed_bytes
+                if precomputed_bytes is not None
+                else sum(p.stat().st_size for p in files if p.is_file())
+            )
+            record_id = REQUESTS.record(
                 guild_id=getattr(self.source_message.guild, "id", None),
                 guild_name=getattr(self.source_message.guild, "name", None),
                 channel_id=getattr(self.source_message.channel, "id", None),
@@ -94,10 +131,11 @@ class RetryView(discord.ui.View):
                 detail=detail,
                 elapsed_ms=int((time.monotonic() - started) * 1000),
                 file_count=len(files),
-                bytes=sum(p.stat().st_size for p in files if p.is_file()),
+                bytes=total_bytes,
             )
+            if pending_target is not None and record_id:
+                pending_target.request_id = record_id
 
-        locale = i18n.locale_for_message(self.source_message)
         if outcome == "pending":
             message = i18n.t("retry_started", locale)
         elif outcome == "success":

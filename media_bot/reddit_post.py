@@ -85,7 +85,7 @@ def _subreddit(link: PostLink) -> str | None:
 
 def _rss_post(xml: str, link: PostLink, title_hint: str | None) -> RedditPost | None:
     subreddit = _subreddit(link)
-    if not subreddit:
+    if not subreddit or "<!DOCTYPE" in xml.upper() or "<!ENTITY" in xml.upper():
         return None
     try:
         root = ET.fromstring(xml)
@@ -146,7 +146,12 @@ def _archive_post(data: object, subreddit: str, post_id: str) -> RedditPost | No
             body = ""
         raw_url = f"https://www.reddit.com/r/{subreddit}/comments/{post_id}/"
         timestamp = row.get("created_utc")
-        published = datetime.fromtimestamp(timestamp, UTC) if isinstance(timestamp, (int, float)) else None
+        published = None
+        if isinstance(timestamp, (int, float)) and not isinstance(timestamp, bool):
+            try:
+                published = datetime.fromtimestamp(timestamp, UTC)
+            except (OSError, OverflowError, ValueError):
+                published = None
         score = row.get("score") if isinstance(row.get("score"), int) else None
         comments = row.get("num_comments") if isinstance(row.get("num_comments"), int) else None
         is_self = row.get("is_self") if isinstance(row.get("is_self"), bool) else None

@@ -90,10 +90,10 @@ class _ResultParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
         if tag == "video":
-            self.key = _cache_key(_proxied_url(values.get("poster") or "")) or self.key
+            self.key = _cache_key(_proxied_url(values.get("poster") or ""))
         elif tag == "img":
             source = values.get("src") or ""
-            self.key = _cache_key(_proxied_url(source)) or _cache_key(source) or self.key
+            self.key = _cache_key(_proxied_url(source)) or _cache_key(source)
         elif tag == "source":
             url = values.get("src") or ""
             if allowed_media_url(url, "instagram"):
@@ -187,8 +187,8 @@ async def download_indownio(link: PostLink, folder: Path, max_bytes: int) -> tup
     urls = indownio_urls(markup, story_id(link.url))
     if not urls:
         return 0, _message(markup)
-    async with shared_client(timeout=httpx.Timeout(40, connect=10), follow_redirects=True,
-                                 trust_env=False, transport=httpx.AsyncHTTPTransport(retries=2)) as client:
+    async with shared_client(timeout=httpx.Timeout(40, connect=10), follow_redirects=False,
+                                 trust_env=False, retries=2) as client:
         async def fetch(index: int, url: str, kind: str) -> bool:
             output = folder / f"indownio_{index}{_suffix(url, kind)}"
             if kind == "video":

@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $apiPath = Join-Path $PSScriptRoot 'vendor\cobalt\api'
 if (-not (Test-Path -LiteralPath (Join-Path $apiPath 'src\cobalt.js'))) {
     throw 'Cobalt kaynak kodu bulunamadı. README.md içindeki kurulum adımlarına bakın.'
@@ -19,7 +19,7 @@ $config = Get-Content -LiteralPath $configPath -Raw
 $bunIncompatibleEnvClone = 'Object.freeze(structuredClone(process.env))'
 if ($config.Contains($bunIncompatibleEnvClone)) {
     $config = $config.Replace($bunIncompatibleEnvClone, 'Object.freeze({ ...process.env })')
-    Set-Content -LiteralPath $configPath -Value $config -NoNewline -Encoding utf8
+    [System.IO.File]::WriteAllText($configPath, $config, [System.Text.UTF8Encoding]::new($false))
     Write-Host 'Cobalt yapılandırmasındaki Bun process.env uyumsuzluğu düzeltildi.'
 }
 
@@ -28,7 +28,7 @@ $youtubeSource = Get-Content -LiteralPath $youtubePath -Raw
 if ($youtubeSource.Contains('import ivm from "isolated-vm";')) {
     $youtubeSource = $youtubeSource.Replace('import ivm from "isolated-vm";', '')
     $youtubeSource = $youtubeSource.Replace('  const isolate = new ivm.Isolate();', '  const { default: ivm } = await import("isolated-vm");' + "`n" + '  const isolate = new ivm.Isolate();')
-    Set-Content -LiteralPath $youtubePath -Value $youtubeSource -NoNewline -Encoding utf8
+    [System.IO.File]::WriteAllText($youtubePath, $youtubeSource, [System.Text.UTF8Encoding]::new($false))
     Write-Host 'Cobalt YouTube modülünün Bun ile açılışı düzeltildi.'
 }
 
@@ -47,5 +47,8 @@ for ($attempt = 0; $attempt -lt 10; $attempt++) {
             throw "Cobalt erken kapandı. Ayrıntılar: $apiPath\cobalt.stderr.log"
         }
     }
+}
+if (-not $process.HasExited) {
+    Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
 }
 throw "Cobalt sağlık kontrolü denemeleri içinde hazır olmadı. Ayrıntılar: $apiPath\cobalt.stderr.log"

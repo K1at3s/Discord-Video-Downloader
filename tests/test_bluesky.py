@@ -143,7 +143,7 @@ class BlueskyDownloadTests(unittest.IsolatedAsyncioTestCase):
         attempts = []
 
         async def run(command, **_kwargs):
-            attempts.append(command[6])
+            attempts.append(command[command.index("-i") + 1])
             output = Path(command[-1])
             output.write_bytes(b"oversize" if len(attempts) == 1 else b"mp4")
             return (-1, "geçici dosya sınırı aşıldı") if len(attempts) == 1 else (0, "")

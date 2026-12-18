@@ -167,21 +167,22 @@ def provider_fault(error: str | BaseException | None) -> bool:
 
 
 def is_permanent_error(error: str | BaseException | None) -> bool:
-    """True for permanent provider rejections that must not be retried.
+    """True for permanent provider-level rejections that must not be retried.
 
-    Client errors (400/401/403/404/429), 301 redirects and explicit
-    "unsupported platform" responses never become healthy by retrying in the
-    same session, so they open the circuit immediately.
+    Per-post client errors (401/403/404) are neutral and must NOT disable a
+    healthy provider for all users. Only provider-level 400/429, 301 endpoint
+    moves, and explicit "unsupported platform" rejections open the circuit.
     """
     if error is None:
         return False
     if isinstance(error, httpx.HTTPStatusError):
-        return error.response.status_code in (400, 401, 403, 404, 429)
+        return error.response.status_code in (400, 429)
     if hasattr(error, "response") and hasattr(error.response, "status_code"):
-        return error.response.status_code in (400, 401, 403, 404, 429)
+        return error.response.status_code in (400, 429)
     message = str(error).casefold()
     return bool(re.search(
-        r"\b(?:400|401|403|404|429)\b|\bunsupported platform\b|\b301\b|moved permanently",
+        r"(?:http(?:\s+error)?\s*(?:400|429|301)|\b400\s+bad\s+request\b|\b429\s+too\s+many\s+requests\b"
+        r"|\b301\s+moved\s+permanently\b|\bmoved\s+permanently\b|\bunsupported\s+platform\b)",
         message,
     ))
 

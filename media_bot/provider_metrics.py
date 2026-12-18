@@ -31,6 +31,8 @@ class ProviderMetrics:
         self.path: Path | None = None
         self._lock = threading.Lock()
         self._last_cleanup = 0.0
+        self._read_cache: dict[tuple, tuple[float, object]] = {}
+        self._cache_ttl = 30.0
         if path is not None:
             if initialize:
                 self.configure(path)
@@ -44,14 +46,17 @@ class ProviderMetrics:
                        "at REAL NOT NULL, platform TEXT NOT NULL, provider TEXT NOT NULL, "
                        "outcome TEXT NOT NULL, elapsed_ms INTEGER NOT NULL)")
             db.execute("CREATE INDEX IF NOT EXISTS provider_attempts_at ON provider_attempts(at)")
+            db.execute("CREATE INDEX IF NOT EXISTS provider_attempts_plat_at ON provider_attempts(platform, at)")
             db.execute("CREATE TABLE IF NOT EXISTS provider_winners ("
                        "at REAL NOT NULL, platform TEXT NOT NULL, provider TEXT NOT NULL)")
             columns = {row[1] for row in db.execute("PRAGMA table_info(provider_winners)")}
             if "variant" not in columns:
                 db.execute("ALTER TABLE provider_winners ADD COLUMN variant TEXT NOT NULL DEFAULT ''")
             db.execute("CREATE INDEX IF NOT EXISTS provider_winners_at ON provider_winners(at)")
+            db.execute("CREATE INDEX IF NOT EXISTS provider_winners_pva ON provider_winners(platform, variant, at)")
             self._cleanup(db, time.time())
             self.path = path
+            self._read_cache.clear()
 
     def _cleanup(self, db: sqlite3.Connection, now: float) -> None:
         if now - self._last_cleanup < 86400:
@@ -72,6 +77,7 @@ class ProviderMetrics:
                 self._cleanup(db, time.time())
                 db.execute("INSERT INTO provider_attempts VALUES (?, ?, ?, ?, ?)",
                            (time.time(), platform, provider, outcome, elapsed_ms))
+                self._read_cache.clear()
         except (OSError, sqlite3.Error) as exc:
             LOG.warning("Provider metrics could not be stored: %s", exc)
 
@@ -84,6 +90,7 @@ class ProviderMetrics:
                 self._cleanup(db, time.time())
                 db.execute("INSERT INTO provider_winners (at, platform, provider, variant) VALUES (?, ?, ?, ?)",
                            (time.time(), platform, provider, (variant or "")[:40]))
+                self._read_cache.clear()
         except (OSError, sqlite3.Error) as exc:
             LOG.warning("Provider winner could not be stored: %s", exc)
 
@@ -91,23 +98,25 @@ class ProviderMetrics:
         """Most recent winning provider for a platform/variant, for fast-path ordering."""
         if self.path is None:
             return None
-        try:
-            with self._lock, closing(open_db(self.path, timeout=5)) as db:
-                row = db.execute(
-                    "SELECT provider FROM provider_winners WHERE platform = ? AND variant = ? AND at >= ? "
-                    "ORDER BY at DESC LIMIT 1",
-                    (platform, (variant or "")[:40], time.time() - hours * 3600),
-                ).fetchone()
-        except sqlite3.Error as exc:
-            LOG.warning("Provider winner could not be read: %s", exc)
-            return None
-        if not row:
-            return None
-        provider = str(row[0])
-        # Cache paths record suffixed names such as "indownio-cache"; they are
-        # not real providers, so normalise them for the fast path.
-        provider = provider.removesuffix("-cache")
-        return provider
+        ckey = ("last_winner", platform, hours, (variant or "")[:40])
+        now = time.monotonic()
+        with self._lock:
+            cached = self._read_cache.get(ckey)
+            if cached is not None and now - cached[0] < self._cache_ttl:
+                return cached[1]  # type: ignore[return-value]
+            try:
+                with closing(open_db(self.path, timeout=5)) as db:
+                    row = db.execute(
+                        "SELECT provider FROM provider_winners WHERE platform = ? AND variant = ? AND at >= ? "
+                        "ORDER BY at DESC LIMIT 1",
+                        (platform, (variant or "")[:40], time.time() - hours * 3600),
+                    ).fetchone()
+            except sqlite3.Error as exc:
+                LOG.warning("Provider winner could not be read: %s", exc)
+                return None
+            provider = str(row[0]).removesuffix("-cache") if row else None
+            self._read_cache[ckey] = (now, provider)
+            return provider
 
     def p95_ms(self, platform: str, provider: str, hours: float = 24, *, min_samples: int = 3) -> int:
         """95th percentile of successful attempts, or 0 when there is not enough data."""
@@ -137,27 +146,35 @@ class ProviderMetrics:
         """
         if self.path is None:
             return {}
-        cutoff = time.time() - hours * 3600
-        counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-        try:
-            with self._lock, closing(open_db(self.path, timeout=5)) as db:
-                for provider, outcome, count in db.execute(
-                    "SELECT provider, outcome, COUNT(*) FROM provider_attempts "
-                    "WHERE at >= ? AND platform = ? GROUP BY provider, outcome",
-                    (cutoff, platform),
-                ):
-                    if outcome in ("fault", "error", "unavailable"):
-                        counts[str(provider)][0] += int(count)
-                    elif outcome in ("success", "private", "no_media", "quota", "bot_check"):
-                        counts[str(provider)][1] += int(count)
-        except sqlite3.Error as exc:
-            LOG.warning("Provider failure rates could not be read: %s", exc)
-            return {}
-        return {
-            provider: faults / (faults + total)
-            for provider, (faults, total) in counts.items()
-            if faults + total >= max(1, min_samples)
-        }
+        ckey = ("failure_rates", platform, hours, min_samples)
+        now = time.monotonic()
+        with self._lock:
+            cached = self._read_cache.get(ckey)
+            if cached is not None and now - cached[0] < self._cache_ttl:
+                return dict(cached[1])  # type: ignore[arg-type]
+            cutoff = time.time() - hours * 3600
+            counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+            try:
+                with closing(open_db(self.path, timeout=5)) as db:
+                    for provider, outcome, count in db.execute(
+                        "SELECT provider, outcome, COUNT(*) FROM provider_attempts "
+                        "WHERE at >= ? AND platform = ? GROUP BY provider, outcome",
+                        (cutoff, platform),
+                    ):
+                        if outcome in ("fault", "error", "unavailable"):
+                            counts[str(provider)][0] += int(count)
+                        elif outcome in ("success", "private", "no_media", "quota", "bot_check"):
+                            counts[str(provider)][1] += int(count)
+            except sqlite3.Error as exc:
+                LOG.warning("Provider failure rates could not be read: %s", exc)
+                return {}
+            result = {
+                provider: faults / (faults + total)
+                for provider, (faults, total) in counts.items()
+                if faults + total >= max(1, min_samples)
+            }
+            self._read_cache[ckey] = (now, result)
+            return dict(result)
 
     def successful_latencies(self, platform: str, hours: float = 24) -> dict[str, list[int]]:
         """Successful attempt durations per provider for one platform."""

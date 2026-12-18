@@ -10,7 +10,7 @@ import httpx
 
 from .http import shared_client
 from .links import PostLink
-from .safety import is_safe_http_url
+from .safety import ensure_public_url
 
 LOG = logging.getLogger(__name__)
 USER_AGENT = "DiscordVideoBot/1.0 (size estimate)"
@@ -30,11 +30,23 @@ def _length_from_headers(headers) -> int | None:
 async def _head_size(client: httpx.AsyncClient, url: str) -> int | None:
     current = url
     for _ in range(3):
-        if not is_safe_http_url(current):
+        if not await ensure_public_url(current):
             return None
         try:
             response = await client.head(current)
             if response.status_code in {400, 403, 405}:
+                if hasattr(client, "stream"):
+                    async with client.stream("GET", current, headers={"Range": "bytes=0-0"}) as streamed:
+                        if streamed.is_redirect:
+                            location = streamed.headers.get("location")
+                            if not location:
+                                return None
+                            current = urljoin(current, location)
+                            continue
+                        if streamed.status_code >= 400:
+                            return None
+                        length = _length_from_headers(streamed.headers)
+                        return length if length and length > 0 else None
                 response = await client.get(current, headers={"Range": "bytes=0-0"})
         except (httpx.HTTPError, ValueError):
             return None
@@ -98,8 +110,9 @@ async def estimate_reddit_media_bytes(link: PostLink, *, timeout: float = 4.0) -
             response.raise_for_status()
             payload = response.json()
         data = payload[0]["data"]["children"][0]["data"]
-        urls = [url for url, _kind in reddit_media_urls(data)]
-        remember_reddit_media(link.post_id, urls)
+        media = reddit_media_urls(data)
+        remember_reddit_media(link.post_id, media)
+        urls = [url for url, _kind in media]
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
         return None
     return await estimate_urls_bytes(urls, timeout=timeout)

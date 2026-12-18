@@ -64,7 +64,20 @@ from .discord_support import (
 )
 
 LOG = logging.getLogger(__name__)
-STATS_OWNER_ID = int(os.getenv("STATS_OWNER_ID", "1065352859195015260"))
+
+
+def _parse_owner_id() -> int:
+    raw = os.getenv("STATS_OWNER_ID", "").strip()
+    if not raw:
+        return 0
+    try:
+        return int(raw)
+    except ValueError:
+        LOG.warning("Geçersiz STATS_OWNER_ID değeri yoksayıldı: %r", raw)
+        return 0
+
+
+STATS_OWNER_ID = _parse_owner_id()
 # Discord'da "Oynuyor: made by hakixld" olarak görünür; kimlik doğrulama
 # yüküne eklenir ve yeniden bağlanmalarda korunur.
 PRESENCE_TEXT = "made by hakixld"
@@ -193,12 +206,13 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         self._temp_cleanup_task = None
         self._background_tasks.clear()
         if self._health_server is not None:
+            server = self._health_server
+            self._health_server = None
             try:
-                self._health_server.shutdown()
-                self._health_server.server_close()
+                await asyncio.to_thread(server.shutdown)
+                server.server_close()
             except OSError:
                 pass
-            self._health_server = None
         try:
             await close_shared_clients()
         finally:
@@ -212,6 +226,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
                 _bounded_int("HEALTH_PORT", 0, 0, 65535),
                 self.health_payload,
                 self.metrics_payload,
+                cache_ttl=10.0,
             )
         if self._backup_task is None or self._backup_task.done():
             if env_enabled("BACKUP_ENABLED") is not False:
@@ -400,7 +415,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         while not self.is_closed():
             try:
                 from .backup import cleanup_stale_temp_dirs
-                removed = await asyncio.to_thread(cleanup_stale_temp_dirs, "discord-media-", max_age_hours)
+                removed = await asyncio.to_thread(cleanup_stale_temp_dirs, "discord-", max_age_hours)
                 if removed:
                     LOG.info("Temp cleanup removed=%d max_age_h=%d", removed, max_age_hours)
             except asyncio.CancelledError:
@@ -422,7 +437,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
                 paths = database_paths(self.database_path)
                 await asyncio.to_thread(backup_databases, paths, root, keep, max_age_days=max_age_days)
                 from .backup import cleanup_stale_temp_dirs
-                await asyncio.to_thread(cleanup_stale_temp_dirs, "discord-media-", _bounded_int("TEMP_CLEANUP_MAX_AGE_HOURS", 2, 1, 168))
+                await asyncio.to_thread(cleanup_stale_temp_dirs, "discord-", _bounded_int("TEMP_CLEANUP_MAX_AGE_HOURS", 2, 1, 168))
                 now = time.time()
                 vacuum_due = bool(vacuum_hours) and (now - self._last_vacuum_at >= vacuum_hours * 3600)
                 from .sqlite_util import maintain_databases

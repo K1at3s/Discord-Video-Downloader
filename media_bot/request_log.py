@@ -357,6 +357,9 @@ class RequestLog:
             for row in rows:
                 row = dict(row)
                 row["at"] = datetime.fromtimestamp(float(row["at"]), ISTANBUL).isoformat()
+                for key, val in row.items():
+                    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+                        row[key] = "'" + val
                 writer.writerow(row)
         return len(rows)
 

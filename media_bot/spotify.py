@@ -115,9 +115,10 @@ def choose_match(entries: list[dict], track: SpotifyTrack) -> str | None:
         # Episodes routinely run far past a song; only songs get the 15 min cap.
         if duration > (14400 if track.is_episode else 900):
             continue
-        tolerance = max(30, track.duration * 0.2) if track.is_episode else max(15, track.duration * 0.1)
-        if track.duration and abs(duration - track.duration) > tolerance:
-            continue
+        if track.duration:
+            tolerance = max(30, track.duration * 0.2) if track.is_episode else max(15, track.duration * 0.1)
+            if abs(duration - track.duration) > tolerance:
+                continue
         matched_artists = sum(bool(_words(name) & _words(video_title + " " + str(entry.get("channel") or "")))
                               for name in artist_names)
         # Songs require an artist match; episodes may only carry a show-name
