@@ -3,6 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import discord
+
 from media_bot.bot import MediaBot
 from media_bot.links import PostLink
 
@@ -11,9 +13,9 @@ class XFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_tweet_card_is_sent_before_media(self):
         sent = []
 
-        async def reply(_message, content, files, **_kwargs):
-            self.assertTrue(all(path.is_file() for path in files))
-            sent.append(content)
+        async def reply(_message, content=None, files=None, **kwargs):
+            self.assertTrue(all(path.is_file() for path in (files or [])))
+            sent.append((content, kwargs.get("view")))
 
         async def fetch(_post_id):
             return {"text": "Deneme", "media": {"all": [{"url": "https://video.twimg.com/a.mp4"}]}}
@@ -33,10 +35,14 @@ class XFlowTests(unittest.IsolatedAsyncioTestCase):
         link = PostLink("x", "https://x.com/i/status/1234567890", "1234567890")
         with patch("media_bot.bot.fetch_post", new=fetch), patch("media_bot.bot.create_card", new=card), \
              patch("media_bot.bot.download_media", new=download):
-            await MediaBot._handle_x(bot, object(), link)
+            result = await MediaBot._handle_x(bot, object(), link)
         self.assertEqual(len(sent), 2)
-        self.assertIn("X gönderisi", sent[0])
-        self.assertIn("X medyası", sent[1])
+        self.assertIn("X gönderisi", sent[0][0])
+        self.assertIsNone(sent[1][0])
+        self.assertIsInstance(sent[1][1], discord.ui.LayoutView)
+        self.assertEqual(result[0], "success")
+        self.assertEqual(result[3], 3)
+        self.assertEqual(result[4], "test")
 
     async def test_text_only_tweet_sends_card(self):
         sent = []

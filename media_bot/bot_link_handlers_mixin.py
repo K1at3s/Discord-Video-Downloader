@@ -338,8 +338,9 @@ class LinkHandlersMixin:
                     await send_paths(batch)
 
             try:
+                winner = ""
                 try:
-                    media, _ = await B.download_media(
+                    media, winner = await B.download_media(
                         link, folder, limit_bytes, self.cookie_file,
                         self.cobalt_url, self.cobalt_key, self.gallery_rs_path,
                         user_id=user_id, on_file=on_stream_file,
@@ -419,7 +420,7 @@ class LinkHandlersMixin:
                     await set_status(i18n.t("files_sent", locale,
                                             count=len(sent_files) or len(media)))
                 total_bytes = sum(p.stat().st_size for p in media if p.is_file())
-                return "success", media, None, total_bytes
+                return "success", media, None, total_bytes, winner or ""
             finally:
                 if caption_patch_task is None:
                     if not caption_task.done():
@@ -598,7 +599,7 @@ class LinkHandlersMixin:
                 user_id = getattr(getattr(message, "author", None), "id", None)
                 estimate = await B.estimate_reddit_media_bytes(media_link)
                 await progress.set_estimate(estimate)
-                media, _ = await B.download_media(
+                media, winner = await B.download_media(
                     media_link, Path(tmp), B.upload_limit(message, self.upload_bytes), self.cookie_file,
                     self.cobalt_url, self.cobalt_key, self.gallery_rs_path,
                     user_id=user_id, on_file=progress.on_file,
@@ -615,7 +616,8 @@ class LinkHandlersMixin:
                 delivered_any = True
             if media_files:
                 await progress.done(len(media_files))
-            return ("success" if delivered_any else "failure"), media_files
+            total_bytes = sum(p.stat().st_size for p in media_files if p.is_file())
+            return ("success" if delivered_any else "failure"), media_files, None, total_bytes, winner or ""
 
     async def _handle_spotify(self, message: discord.Message, link: PostLink, status_message: discord.Message | None = None) -> str | tuple[str, list[Path]]:
         B = __import__("media_bot.bot", fromlist=[""])
@@ -641,7 +643,8 @@ class LinkHandlersMixin:
                     file = file.replace(output)
                 await self._reply(message, files=[file])
                 LOG.info("Spotify track delivered as MP3 via %s", provider)
-                return "success", [file]
+                total_bytes = file.stat().st_size if file.is_file() else 0
+                return "success", [file], None, total_bytes, provider or ""
         except DownloadError as exc:
             await self._reply(message, i18n.t("spotify_failed", locale, error=str(exc)),
                               view=B.source_button(link.url))
@@ -711,7 +714,7 @@ class LinkHandlersMixin:
                     return "success", []
 
                 try:
-                    media, _ = await media_task
+                    media, winner = await media_task
                 except DownloadError as exc:
                     if not card_sent:
                         ok = await self._send_x_fallback(
@@ -721,14 +724,25 @@ class LinkHandlersMixin:
                         return ("success" if ok else "failure"), []
                     return "success", []
                 batches = list(attachment_batches(media))
+                author_id = getattr(getattr(message, "author", None), "id", None)
+                view_kwargs: dict[str, object] = {}
+                if getattr(link, "spoiler", False):
+                    view_kwargs["spoiler"] = True
                 for index, chunk in enumerate(batches, 1):
-                    content = (i18n.t("x_media", locale) if index == 1
-                               else i18n.t("x_media_more", locale))
                     await progress.uploading(part=index, total=len(batches), force=True)
-                    await self._reply(message, content, chunk, view=B.source_button(link.url))
+                    view = B.media_gallery_view(
+                        "x", chunk, None, link.url, part=index,
+                        show_missing_caption=False,
+                        owner_id=author_id,
+                        bot_owner_id=getattr(self, "owner_id", None),
+                        bot=self if getattr(self, "job_slots", None) is not None else None,
+                        **view_kwargs,
+                    )
+                    await self._reply(message, files=chunk, view=view, **view_kwargs)
                 if media:
                     await progress.done(len(media))
-                return "success", media
+                total_bytes = sum(p.stat().st_size for p in media if p.is_file())
+                return "success", media, None, total_bytes, winner or ""
             finally:
                 if media_task is not None:
                     if not media_task.done():
