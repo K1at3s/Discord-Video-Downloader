@@ -220,17 +220,17 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     if platform not in supported:
         raise ValueError("Desteklenmeyen platform")
     if platform == "instagram":
-        providers = ("embed", "indown", "fastdl", "snapsave", "indownio", "vette", "gendownload", "gallery-dl", "yt-dlp", "instaloader")
+        providers = ("embed", "vette", "indown", "fastdl", "snapsave", "indownio", "gendownload", "gallery-dl", "yt-dlp", "instaloader")
     elif platform == "tiktok":
-        providers = ("direct", "ssstik", "tnktok", "snaptik", "tikdownloader", "savetik", "gendownload", "yt-dlp", "gallery-dl")
+        providers = ("direct", "ssstik", "savetik", "tnktok", "gallery-dl", "yt-dlp", "snaptik", "tikdownloader", "gendownload")
     elif platform == "facebook":
-        providers = ("direct", "facebed", "gendownload", "snapsave", "getfvid", "gallery-dl", "yt-dlp", "vette")
+        providers = ("direct", "gallery-dl", "facebed", "yt-dlp", "getfvid", "gendownload", "snapsave", "vette")
     elif platform == "x":
-        providers = ("direct", "x2twitter", "tvd", "savetwt", "tweeload", "gendownload", "gallery-dl", "yt-dlp")
+        providers = ("direct", "vxtwitter", "tvd", "x2twitter", "tweeload", "savetwt", "gendownload", "gallery-dl", "yt-dlp")
     elif platform == "threads":
-        providers = ("lovethreads", "threadsdl", "threadster", "ctweb", "threads-page", "yt-dlp", "vette")
+        providers = ("threadsdl", "threadster", "lovethreads", "ctweb", "threads-page", "yt-dlp", "vette")
     elif platform == "douyin":
-        providers = ("direct", "weibovideo", "snapdouyin", "tikdownloader", "savetik", "yt-dlp")
+        providers = ("direct", "savetik", "tikdownloader", "weibovideo", "snapdouyin", "yt-dlp")
     elif platform == "weibo":
         providers = ("direct", "weibovideo", "gallery-dl", "yt-dlp")
     elif platform == "streamable":
@@ -264,7 +264,7 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     if cobalt_enabled and platform in cobalt_platforms:
         providers = providers[:1] + ("cobalt",) + tuple(p for p in providers[1:] if p != "cobalt")
     if platform == "x":
-        providers += ("vxtwitter", "you-get")
+        providers += ("you-get",)
     elif platform == "instagram":
         providers += ("you-get",)
     elif platform == "tiktok":

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reordered provider fallbacks using live per-provider latency measurements (X: `vxtwitter`, Threads: `threadsdl`, TikTok: `ssstik`/`savetik`, Facebook: `gallery-dl`, Douyin: `savetik`).
 - Added a persistent SQLite job queue (`media_bot/job_queue.py`) to recover interrupted downloads on restart.
 - Added proactive video compression before upload when a video exceeds the guild's Discord upload limit.
 - Added `/playlist` command and `fetch_playlist_links()` helper for YouTube playlists (up to 5 videos per run).
