@@ -8,6 +8,7 @@ __pycache__/
 htmlcov/
 downloads/
 data/
+logs/
 cookies.txt
 vendor/
 firefox-addon/

@@ -306,6 +306,14 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
             provider_metrics = METRICS.format_text(24)
         except Exception:
             provider_metrics = ""
+        try:
+            recent_requests = REQUESTS.recent(24, 20)
+        except Exception:
+            recent_requests = []
+        try:
+            recent_errors = REQUESTS.recent(24, 10, outcome="failure")
+        except Exception:
+            recent_errors = []
         return {
             "status": "ok" if ready else "starting",
             "uptime_seconds": int(time.time() - self.started_at),
@@ -323,6 +331,8 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
             "db_maintenance": db_maintenance,
             "providers": breakers,
             "provider_metrics_24h": provider_metrics[:4000],
+            "recent_requests": recent_requests,
+            "recent_errors": recent_errors,
             "cobalt": bool(self.cobalt_url),
             "maintenance": MAINTENANCE.active,
             "cookies": {key: cookies[key] for key in ("total", "expired", "expiring", "netscape")},

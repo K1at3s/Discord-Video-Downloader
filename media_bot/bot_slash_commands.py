@@ -441,4 +441,87 @@ def register_commands(bot) -> None:
         except Exception:
             await interaction.followup.send("Oynatma listesi işlenirken hata oluştu.", ephemeral=True)
 
+    @tree.command(name=loc("altyazi"), description=loc("YouTube videosunun altyazısını/metnini çıkar"))
+    @discord.app_commands.describe(
+        baglanti=loc("YouTube video bağlantısı"),
+        dil=loc("Altyazı dilleri (ör. tr,en)"),
+    )
+    async def altyazi(interaction: discord.Interaction, baglanti: str, dil: str = "tr,en") -> None:
+        import io
+        from .maintenance import MAINTENANCE
+        from .youtube import fetch_youtube_transcript
+
+        locale = i18n.locale_code(interaction)
+        if MAINTENANCE.active and interaction.user.id != bot.owner_id:
+            await interaction.response.send_message(MAINTENANCE.message, ephemeral=True)
+            return
+        if not bot._command_allowed(interaction):
+            await interaction.response.send_message(i18n.t("cooldown", locale), ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        try:
+            text = await fetch_youtube_transcript(baglanti, lang=dil, cookie_file=bot.cookie_file)
+        except Exception:
+            await interaction.followup.send("Altyazı alınırken bir hata oluştu.", ephemeral=True)
+            return
+        if not text:
+            await interaction.followup.send("Bu video için altyazı veya otomatik transkript bulunamadı.", ephemeral=True)
+            return
+        if len(text) <= 1800:
+            await interaction.followup.send(f"📝 **Altyazı ({dil})**\n{text}", ephemeral=True)
+        else:
+            data = io.BytesIO(text.encode("utf-8"))
+            await interaction.followup.send(
+                content=f"📝 Altyazı ({dil}) dosya olarak eklendi ({len(text)} karakter).",
+                file=discord.File(data, filename="altyazi.txt"),
+                ephemeral=True,
+            )
+
+    @tree.command(name=loc("thread"), description=loc("X/Twitter flood zincirini tek seferde getir"))
+    @discord.app_commands.describe(
+        baglanti=loc("X/Twitter gönderi bağlantısı"),
+        adet=loc("En fazla kaç gönderi (2-10)"),
+    )
+    async def thread(interaction: discord.Interaction, baglanti: str,
+                     adet: discord.app_commands.Range[int, 2, 10] = 6) -> None:
+        import io
+        from .links import parse_link
+        from .maintenance import MAINTENANCE
+        from .x_card import fetch_thread_chain
+
+        locale = i18n.locale_code(interaction)
+        if MAINTENANCE.active and interaction.user.id != bot.owner_id:
+            await interaction.response.send_message(MAINTENANCE.message, ephemeral=True)
+            return
+        if not bot._command_allowed(interaction):
+            await interaction.response.send_message(i18n.t("cooldown", locale), ephemeral=True)
+            return
+        link = parse_link(baglanti)
+        if not link or link.platform != "x" or not link.post_id:
+            await interaction.response.send_message("Geçerli bir X/Twitter gönderi bağlantısı girin.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        try:
+            chain = await fetch_thread_chain(link.post_id, max_items=int(adet))
+        except Exception:
+            await interaction.followup.send("Flood zinciri alınırken hata oluştu.", ephemeral=True)
+            return
+        if not chain:
+            await interaction.followup.send("Gönderi veya flood zinciri alınamadı.", ephemeral=True)
+            return
+        author = (chain[0].get("author") or {}).get("screen_name") or "?"
+        blocks = [f"🧵 **@{author} · {len(chain)} gönderilik zincir**"]
+        for idx, post in enumerate(chain, start=1):
+            blocks.append(f"**{idx}/{len(chain)}**\n{(post.get('text') or '').strip()}")
+        output = "\n\n".join(blocks)
+        if len(output) <= 1800:
+            await interaction.followup.send(output, ephemeral=True)
+        else:
+            data = io.BytesIO(output.encode("utf-8"))
+            await interaction.followup.send(
+                content=f"🧵 **@{author}** flood zinciri dosya olarak eklendi ({len(chain)} gönderi).",
+                file=discord.File(data, filename="thread.txt"),
+                ephemeral=True,
+            )
+
     bot.tree = tree
