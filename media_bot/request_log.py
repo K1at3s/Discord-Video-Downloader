@@ -630,11 +630,33 @@ class RequestLog:
         if s["pending"]:
             lines.append(f"⏳ Bekleyen: {s['pending']}")
         lines.append(f"📊 Başarı oranı: %{_pct(s['success'], s['failure']):.1f}")
+        total_files = sum(int(p.get("files") or 0) for p in s["by_platform"].values())
+        total_bytes = sum(int(p.get("bytes") or 0) for p in s["by_platform"].values())
+        if total_files or total_bytes:
+            lines.append(f"📦 Toplam veri: {total_files} dosya · {_human_bytes(total_bytes)}")
         lines.append(f"🕒 Son işlem: {_human_date(s['last_at'])}")
         if s["by_platform"]:
             lines.append("")
             lines.append("Platformlar")
             lines.extend(self._format_platforms(s["by_platform"]))
+        # Top provider/detail breakdown when available
+        if self.path is not None:
+            cutoff = time.time() - hours * 3600
+            try:
+                with self._lock, closing(open_db(self.path, timeout=5)) as db:
+                    rows = db.execute(
+                        "SELECT detail, COUNT(*) AS cnt FROM request_log "
+                        "WHERE user_id = ? AND at >= ? AND detail != '' "
+                        "GROUP BY detail ORDER BY cnt DESC LIMIT 5",
+                        (int(user_id), cutoff),
+                    ).fetchall()
+            except sqlite3.Error:
+                rows = []
+            if rows:
+                lines.append("")
+                lines.append("Öne çıkan detaylar")
+                for detail, cnt in rows:
+                    lines.append(f"• {str(detail)[:60]} · {int(cnt)}x")
         return "\n".join(lines)
 
     def format_panel(self, hours: int = 24, role: str = "Kullanıcı", maintenance: bool = False) -> str:

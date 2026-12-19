@@ -603,3 +603,50 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
             await MEDIA_CACHE.singleflight_finish(sf_key, None, exc if isinstance(exc, Exception) else None)
             sf_key = None
         raise
+
+
+async def fetch_playlist_links(url: str, *, limit: int = 5) -> list[PostLink]:
+    """Return up to ``limit`` public YouTube video links from a playlist URL."""
+    parts = urlsplit(url.strip())
+    host = (parts.hostname or "").lower().rstrip(".")
+    if parts.scheme != "https" or host not in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+        return []
+    if "list=" not in parts.query:
+        return []
+    cap = max(1, min(int(limit), 10))
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "yt_dlp", "--no-config",
+        "--flat-playlist", "--playlist-end", str(cap),
+        "--print", "https://www.youtube.com/watch?v=%(id)s",
+        url.strip(),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+    except (TimeoutError, asyncio.CancelledError):
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        await proc.communicate()
+        return []
+    if proc.returncode != 0:
+        return []
+    links: list[PostLink] = []
+    seen: set[str] = set()
+    for line in stdout.decode("utf-8", "replace").splitlines():
+        candidate = line.strip()
+        vid = re.search(r"v=([A-Za-z0-9_-]{11})(?:&|$)", candidate)
+        if not vid:
+            continue
+        video_id = vid.group(1)
+        if video_id in seen:
+            continue
+        seen.add(video_id)
+        links.append(PostLink("youtube", f"https://www.youtube.com/watch?v={video_id}", video_id))
+        if len(links) >= cap:
+            break
+    return links

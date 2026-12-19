@@ -14,6 +14,7 @@ from .bot_runtime import _bounded_int, _configure_logging, _positive_int, _prepa
 from .card_cache import CARD_CACHE
 from .guild_settings import SETTINGS
 from .highlight_state import HIGHLIGHTS
+from .job_queue import JOB_QUEUE
 from .maintenance import MAINTENANCE, env_enabled
 from .media_cache import MEDIA_CACHE
 from .provider_metrics import METRICS
@@ -49,6 +50,7 @@ def main() -> None:
         _prepare_temp_dir(database_path.parent / "tmp")
         METRICS.configure(database_path.with_name("provider_metrics.sqlite3"))
         SETTINGS.configure(database_path.with_name("guild_settings.sqlite3"))
+        JOB_QUEUE.configure(database_path.with_name("job_queue.sqlite3"))
         REQUESTS.configure(
             database_path.with_name("request_log.sqlite3"),
             retention_days=_positive_int("REQUEST_LOG_RETENTION_DAYS", 30, 3650),
