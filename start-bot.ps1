@@ -26,6 +26,14 @@ if ($cobaltLine -and $cobaltLine -match '^COBALT_API_URL=http://127\.0\.0\.1:900
     }
 }
 
+if ($env:CHECK_UPDATES -eq '1') {
+    try {
+        & $pythonPath (Join-Path $projectPath 'scripts\check_updates.py') --quiet
+    } catch {
+        Write-Warning "Güncelleme kontrolü atlandı: $($_.Exception.Message)"
+    }
+}
+
 Push-Location $projectPath
 try {
     & $pythonPath -m media_bot.bot

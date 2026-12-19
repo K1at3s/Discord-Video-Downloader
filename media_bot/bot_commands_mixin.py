@@ -265,10 +265,31 @@ class AdminCommandsMixin:
                         return
                     changes["log_channel_id"] = int(digits)
                 index += 2
+            elif token in {"kanal", "channel"}:
+                if index + 2 >= len(tokens):
+                    await self._reply(message, usage)
+                    return
+                digits = tokens[index + 1].strip("<#>")
+                value = tokens[index + 2].lower()
+                if not digits.isdecimal():
+                    await self._reply(message, usage)
+                    return
+                cid = int(digits)
+                current = SETTINGS.get(guild.id)
+                disabled_ch = set(changes.get("disabled_channels", current.disabled_channels))
+                if value in {"ac", "aç", "on", "1", "evet", "enable", "enabled"}:
+                    disabled_ch.discard(cid)
+                elif value in {"kapat", "off", "0", "hayir", "hayır", "disable", "disabled"}:
+                    disabled_ch.add(cid)
+                else:
+                    await self._reply(message, usage)
+                    return
+                changes["disabled_channels"] = tuple(sorted(disabled_ch))
+                index += 3
             elif token in {"sifirla", "sıfırla", "reset"}:
                 changes.update(auto_thread=False, youtube_quality="sor",
                                reply_messages=True, locale="tr", disabled_platforms=(),
-                               log_channel_id=0)
+                               log_channel_id=0, disabled_channels=())
                 index += 1
             elif token in {"platform", "platformlar"}:
                 if index + 2 >= len(tokens):

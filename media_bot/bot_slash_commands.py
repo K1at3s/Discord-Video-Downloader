@@ -206,6 +206,8 @@ def register_commands(bot) -> None:
         dil=loc("Botun bu sunucudaki dili"),
         platform=loc("Açılıp kapatılacak platform (örn. instagram)"),
         platform_acik=loc("Seçili platform bu sunucuda açık mı?"),
+        kanal=loc("Otomatik indirme açılıp kapatılacak kanal"),
+        kanal_acik=loc("Seçili kanalda otomatik indirme açık mı?"),
         log_kanal=loc("İşlem günlüğü kanalı (boş = kapat)"),
     )
     @discord.app_commands.choices(youtube=[
@@ -226,6 +228,8 @@ def register_commands(bot) -> None:
                    dil: discord.app_commands.Choice[str] | None = None,
                    platform: str | None = None,
                    platform_acik: bool | None = None,
+                   kanal: discord.TextChannel | None = None,
+                   kanal_acik: bool | None = None,
                    log_kanal: discord.TextChannel | None = None) -> None:
         locale = i18n.locale_code(interaction)
         guild = interaction.guild
@@ -245,9 +249,16 @@ def register_commands(bot) -> None:
                 ephemeral=True,
             )
             return
+        if kanal is not None and kanal_acik is None:
+            await interaction.response.send_message(
+                "Kanalı açmak/kapatmak için `kanal_acik` seçeneğini de belirtmelisin.",
+                ephemeral=True,
+            )
+            return
         changed = (otomatik_thread is not None or youtube is not None
                    or yanitla is not None or dil is not None
                    or (platform is not None and platform_acik is not None)
+                   or (kanal is not None and kanal_acik is not None)
                    or log_kanal is not None)
         try:
             disabled_platforms = None
@@ -260,6 +271,15 @@ def register_commands(bot) -> None:
                 else:
                     disabled.add(key)
                 disabled_platforms = tuple(sorted(disabled))
+            disabled_channels = None
+            if kanal is not None and kanal_acik is not None:
+                current = SETTINGS.get(guild.id)
+                disabled_ch = set(current.disabled_channels)
+                if kanal_acik:
+                    disabled_ch.discard(kanal.id)
+                else:
+                    disabled_ch.add(kanal.id)
+                disabled_channels = tuple(sorted(disabled_ch))
             if changed:
                 settings = SETTINGS.update(
                     guild.id,
@@ -268,6 +288,7 @@ def register_commands(bot) -> None:
                     reply_messages=yanitla,
                     locale=dil.value if dil else None,
                     disabled_platforms=disabled_platforms,
+                    disabled_channels=disabled_channels,
                     log_channel_id=log_kanal.id if log_kanal else None,
                 )
             else:
@@ -348,5 +369,45 @@ def register_commands(bot) -> None:
             await interaction.followup.send(f"MP3 alınamadı: {str(exc)[:300]}", ephemeral=True)
         except Exception:
             await interaction.followup.send("MP3 çıkarılırken beklenmeyen bir hata oluştu.", ephemeral=True)
+
+    @tree.context_menu(name=loc("Medyayı indir"))
+    async def download_from_message(interaction: discord.Interaction, message: discord.Message) -> None:
+        from .links import find_links
+        from .maintenance import MAINTENANCE
+
+        locale = i18n.locale_code(interaction)
+        if MAINTENANCE.active and interaction.user.id != bot.owner_id:
+            await interaction.response.send_message(MAINTENANCE.message, ephemeral=True)
+            return
+        if not bot._command_allowed(interaction):
+            await interaction.response.send_message(i18n.t("cooldown", locale), ephemeral=True)
+            return
+        links = find_links(message.content or "", bot.max_links)
+        if not links:
+            for embed in getattr(message, "embeds", []) or []:
+                url = getattr(embed, "url", None)
+                if isinstance(url, str):
+                    links.extend(find_links(url, bot.max_links - len(links)))
+                if len(links) >= bot.max_links:
+                    break
+        if not links:
+            await interaction.response.send_message("Bu mesajda desteklenen bir bağlantı bulunamadı.", ephemeral=True)
+            return
+        guild_settings = SETTINGS.get(getattr(interaction.guild, "id", 0))
+        allowed_links = [link for link in links if guild_settings.platform_enabled(link.platform)]
+        if not allowed_links:
+            await interaction.response.send_message(
+                "Bu mesajdaki platformlar bu sunucuda devre dışı.", ephemeral=True,
+            )
+            return
+        await interaction.response.send_message(
+            f"⏳ {len(allowed_links)} bağlantı indiriliyor…", ephemeral=True,
+        )
+        try:
+            async with bot.job_slots.slot(interaction.user.id):
+                for link in allowed_links:
+                    await bot._handle_link(message, link)
+        except Exception:
+            await interaction.followup.send("İndirme sırasında bir hata oluştu.", ephemeral=True)
 
     bot.tree = tree

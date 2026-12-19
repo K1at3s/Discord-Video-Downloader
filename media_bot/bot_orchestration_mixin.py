@@ -99,6 +99,36 @@ class OrchestrationMixin:
             return
         locale = B.i18n.locale_for_message(message)
         guild_settings_pre = SETTINGS.get(getattr(message.guild, "id", 0))
+        channel_id = int(getattr(getattr(message, "channel", None), "id", 0) or 0)
+        if channel_id and not guild_settings_pre.channel_enabled(channel_id):
+            return
+        recent_links: dict[tuple[int, str], tuple[float, str]] = getattr(self, "_recent_links", None)
+        if recent_links is None:
+            recent_links = {}
+            self._recent_links = recent_links
+        now_mono = time.monotonic()
+        dedup_ttl = 600.0
+        for stale_key in [k for k, (ts, _url) in recent_links.items() if now_mono - ts > dedup_ttl]:
+            recent_links.pop(stale_key, None)
+        dedup_filtered: list[PostLink] = []
+        for item in links:
+            dkey = (channel_id, item.url)
+            hit = recent_links.get(dkey) if channel_id else None
+            if hit is not None and now_mono - hit[0] <= dedup_ttl:
+                jump = hit[1]
+                tip = (
+                    f"🔁 Bu bağlantı bu kanalda az önce paylaşıldı: {jump}"
+                    if jump else "🔁 Bu bağlantı bu kanalda az önce paylaşıldı."
+                )
+                try:
+                    await self._reply(message, tip)
+                except discord.HTTPException:
+                    pass
+                continue
+            dedup_filtered.append(item)
+        links = dedup_filtered
+        if not links:
+            return
         auto_thread = getattr(self, "_auto_thread_message", None)
         if auto_thread and any(guild_settings_pre.platform_enabled(item.platform) for item in links):
             message = await auto_thread(message, links)
@@ -293,6 +323,12 @@ class OrchestrationMixin:
                         )
                         if pending_target is not None and record_id:
                             pending_target.request_id = record_id
+                        if outcome == "success" and channel_id:
+                            if len(recent_links) >= 500:
+                                oldest = next(iter(recent_links))
+                                recent_links.pop(oldest, None)
+                            jump_url = str(getattr(message, "jump_url", "") or "")
+                            recent_links[(channel_id, link.url)] = (time.monotonic(), jump_url)
                         log_channel_id = getattr(guild_settings, "log_channel_id", 0)
                         if log_channel_id:
                             try:

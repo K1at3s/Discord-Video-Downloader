@@ -152,10 +152,20 @@ _STRINGS: dict[str, dict[str, str]] = {
     "settings_usage": {
         "tr": "Kullanım: `!ayar` · `!ayar thread ac|kapat` · `!ayar yanit ac|kapat` · "
               "`!ayar youtube sor|mp3|360|720|1080` · `!ayar dil tr|en|auto` · "
-              "`!ayar platform instagram ac|kapat` · `!ayar log #kanal|kapat` · `!ayar sifirla`",
+              "`!ayar platform instagram ac|kapat` · `!ayar kanal #kanal ac|kapat` · "
+              "`!ayar log #kanal|kapat` · `!ayar sifirla`",
         "en": "Usage: `!ayar` · `!ayar thread on|off` · `!ayar reply on|off` · "
               "`!ayar youtube ask|mp3|360|720|1080` · `!ayar lang tr|en|auto` · "
-              "`!ayar platform instagram on|off` · `!ayar log #channel|off` · `!ayar reset`",
+              "`!ayar platform instagram on|off` · `!ayar channel #channel on|off` · "
+              "`!ayar log #channel|off` · `!ayar reset`",
+    },
+    "disabled_channels": {
+        "tr": "Kapalı kanallar",
+        "en": "Disabled channels",
+    },
+    "disabled_channels_desc": {
+        "tr": "Kapatılan kanallarda otomatik bağlantı indirme yapılmaz.",
+        "en": "Automatic link downloads are skipped in disabled channels.",
     },
     "queued": {
         "tr": "⏳ Sıradasın; bağlantın işlenecek.",
@@ -397,6 +407,8 @@ def describe_settings(settings: GuildSettings, locale: str) -> str:
     language = t(f"locale_{configured}", locale) if configured in {"auto", "tr", "en"} else t("locale_tr", locale)
     disabled = getattr(settings, "disabled_platforms", ())
     disabled_text = ", ".join(disabled) if disabled else t("none", locale)
+    disabled_channels = getattr(settings, "disabled_channels", ())
+    channels_text = ", ".join(f"<#{cid}>" for cid in disabled_channels) if disabled_channels else t("none", locale)
     log_channel = getattr(settings, "log_channel_id", 0)
     log_text = f"<#{log_channel}>" if log_channel else t("off", locale)
     return (
@@ -409,6 +421,8 @@ def describe_settings(settings: GuildSettings, locale: str) -> str:
         f"**{t('language', locale)}:** {language}\n\n"
         f"**{t('disabled_platforms', locale)}:** {disabled_text}\n"
         f"-# {t('disabled_platforms_desc', locale)}\n\n"
+        f"**{t('disabled_channels', locale)}:** {channels_text}\n"
+        f"-# {t('disabled_channels_desc', locale)}\n\n"
         f"**{t('log_channel', locale)}:** {log_text}\n"
         f"-# {t('log_channel_desc', locale)}"
     )
