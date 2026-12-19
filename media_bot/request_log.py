@@ -157,6 +157,7 @@ class RequestLog:
         with self._lock, closing(open_db(path, timeout=5)) as db, db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS request_log ("
+                "id INTEGER PRIMARY KEY, "
                 "at REAL NOT NULL, guild_id INTEGER, guild_name TEXT, "
                 "channel_id INTEGER, user_id INTEGER, user_name TEXT, "
                 "platform TEXT NOT NULL, url TEXT NOT NULL, "
@@ -165,7 +166,7 @@ class RequestLog:
                 "file_count INTEGER NOT NULL DEFAULT 0, "
                 "bytes INTEGER NOT NULL DEFAULT 0)"
             )
-            # Migrate older databases that predate the stats columns.
+            # Migrate older databases that predate the stats columns or explicit id PK.
             columns = {row[1] for row in db.execute("PRAGMA table_info(request_log)")}
             for name, definition in (
                 ("elapsed_ms", "INTEGER NOT NULL DEFAULT 0"),
@@ -174,6 +175,27 @@ class RequestLog:
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE request_log ADD COLUMN {name} {definition}")
+            if "id" not in columns:
+                db.execute(
+                    "CREATE TABLE request_log_new ("
+                    "id INTEGER PRIMARY KEY, "
+                    "at REAL NOT NULL, guild_id INTEGER, guild_name TEXT, "
+                    "channel_id INTEGER, user_id INTEGER, user_name TEXT, "
+                    "platform TEXT NOT NULL, url TEXT NOT NULL, "
+                    "outcome TEXT NOT NULL, detail TEXT, "
+                    "elapsed_ms INTEGER NOT NULL DEFAULT 0, "
+                    "file_count INTEGER NOT NULL DEFAULT 0, "
+                    "bytes INTEGER NOT NULL DEFAULT 0)"
+                )
+                db.execute(
+                    "INSERT INTO request_log_new "
+                    "(id, at, guild_id, guild_name, channel_id, user_id, user_name, "
+                    "platform, url, outcome, detail, elapsed_ms, file_count, bytes) "
+                    "SELECT rowid, at, guild_id, guild_name, channel_id, user_id, user_name, "
+                    "platform, url, outcome, detail, elapsed_ms, file_count, bytes FROM request_log"
+                )
+                db.execute("DROP TABLE request_log")
+                db.execute("ALTER TABLE request_log_new RENAME TO request_log")
             db.execute("CREATE INDEX IF NOT EXISTS request_log_at ON request_log(at)")
             db.execute("CREATE INDEX IF NOT EXISTS request_log_user ON request_log(user_id, at)")
             db.execute("CREATE INDEX IF NOT EXISTS request_log_guild ON request_log(guild_id, at)")
@@ -277,7 +299,7 @@ class RequestLog:
         try:
             with self._lock, closing(open_db(self.path, timeout=5)) as db, db:
                 cursor = db.execute(
-                    f"UPDATE request_log SET {', '.join(fields)} WHERE rowid = ?",
+                    f"UPDATE request_log SET {', '.join(fields)} WHERE id = ?",
                     (*params, int(record_id)),
                 )
                 return cursor.rowcount > 0

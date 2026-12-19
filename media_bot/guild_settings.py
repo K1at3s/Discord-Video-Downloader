@@ -30,9 +30,13 @@ class GuildSettings:
     locale: str = "tr"
     disabled_platforms: tuple[str, ...] = ()
     log_channel_id: int = 0
+    disabled_channels: tuple[int, ...] = ()
 
     def platform_enabled(self, platform: str) -> bool:
         return (platform or "").lower() not in self.disabled_platforms
+
+    def channel_enabled(self, channel_id: int) -> bool:
+        return int(channel_id or 0) not in self.disabled_channels
 
 
 class GuildSettingsStore:
@@ -63,6 +67,7 @@ class GuildSettingsStore:
                 "locale TEXT NOT NULL DEFAULT 'tr', "
                 "disabled_platforms TEXT NOT NULL DEFAULT '', "
                 "log_channel_id INTEGER NOT NULL DEFAULT 0, "
+                "disabled_channels TEXT NOT NULL DEFAULT '', "
                 "updated_at INTEGER NOT NULL DEFAULT 0)"
             )
             columns = {row[1] for row in db.execute("PRAGMA table_info(guild_settings)")}
@@ -74,6 +79,8 @@ class GuildSettingsStore:
                 db.execute("ALTER TABLE guild_settings ADD COLUMN disabled_platforms TEXT NOT NULL DEFAULT ''")
             if "log_channel_id" not in columns:
                 db.execute("ALTER TABLE guild_settings ADD COLUMN log_channel_id INTEGER NOT NULL DEFAULT 0")
+            if "disabled_channels" not in columns:
+                db.execute("ALTER TABLE guild_settings ADD COLUMN disabled_channels TEXT NOT NULL DEFAULT ''")
 
     def _get_locked(self, guild_id: int) -> GuildSettings:
         if self.path is None or not guild_id:
@@ -85,7 +92,7 @@ class GuildSettingsStore:
             with closing(open_db(self.path)) as db:
                 row = db.execute(
                     "SELECT auto_thread, youtube_quality, reply_messages, locale, disabled_platforms, "
-                    "log_channel_id FROM guild_settings WHERE guild_id = ?",
+                    "log_channel_id, disabled_channels FROM guild_settings WHERE guild_id = ?",
                     (guild_id,),
                 ).fetchone()
         except Exception as exc:
@@ -99,10 +106,15 @@ class GuildSettingsStore:
             locale = row[3] if row[3] in LOCALE_CHOICES else "tr"
             raw_disabled = str(row[4] or "")
             disabled = tuple(p for p in (part.strip().lower() for part in raw_disabled.split(",")) if p in PLATFORM_CHOICES)
+            raw_channels = str(row[6] or "") if len(row) > 6 else ""
+            disabled_channels = tuple(
+                int(part.strip()) for part in raw_channels.split(",") if part.strip().isdecimal()
+            )
             result = GuildSettings(auto_thread=bool(row[0]), youtube_quality=quality,
                                    reply_messages=reply_messages, locale=locale,
                                    disabled_platforms=disabled,
-                                   log_channel_id=int(row[5] or 0))
+                                   log_channel_id=int(row[5] or 0),
+                                   disabled_channels=disabled_channels)
         self._cache[guild_id] = result
         return result
 
@@ -147,6 +159,19 @@ class GuildSettingsStore:
                 if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
                     raise ValueError(f"Geçersiz kanal: {raw}")
                 changes["log_channel_id"] = raw
+            if "disabled_channels" in fields and fields["disabled_channels"] is not None:
+                raw = fields["disabled_channels"]
+                if isinstance(raw, str):
+                    parts = [part.strip() for part in raw.split(",") if part.strip()]
+                else:
+                    parts = [str(part).strip() for part in raw if str(part).strip()]
+                parsed_channels: list[int] = []
+                for part in parts:
+                    cleaned = part.strip("<#>")
+                    if not cleaned.isdecimal():
+                        raise ValueError(f"Geçersiz kanal: {part}")
+                    parsed_channels.append(int(cleaned))
+                changes["disabled_channels"] = tuple(sorted(set(parsed_channels)))
             if not changes:
                 return current
             updated = replace(current, **changes)
@@ -154,18 +179,20 @@ class GuildSettingsStore:
                 try:
                     with closing(open_db(self.path)) as db, db:
                         db.execute(
-                            "INSERT INTO guild_settings (guild_id, auto_thread, youtube_quality, reply_messages, locale, disabled_platforms, log_channel_id, updated_at) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET "
+                            "INSERT INTO guild_settings (guild_id, auto_thread, youtube_quality, reply_messages, locale, disabled_platforms, log_channel_id, disabled_channels, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET "
                             "auto_thread = excluded.auto_thread, "
                             "youtube_quality = excluded.youtube_quality, "
                             "reply_messages = excluded.reply_messages, "
                             "locale = excluded.locale, "
                             "disabled_platforms = excluded.disabled_platforms, "
                             "log_channel_id = excluded.log_channel_id, "
+                            "disabled_channels = excluded.disabled_channels, "
                             "updated_at = excluded.updated_at",
                             (guild_id, int(updated.auto_thread), updated.youtube_quality,
                              int(updated.reply_messages), updated.locale,
                              ",".join(updated.disabled_platforms), updated.log_channel_id,
+                             ",".join(str(cid) for cid in updated.disabled_channels),
                              int(time.time())),
                         )
                     self._cache[guild_id] = updated

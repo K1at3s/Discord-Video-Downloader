@@ -307,15 +307,22 @@ class LinkHandlersMixin:
                         "progress_uploading_group", locale,
                         count=batches_sent, files=len(sent_files) + len(batch),
                     ))
-                view_kwargs = {"spoiler": True} if getattr(link, "spoiler", False) else {}
+                view_kwargs: dict[str, object] = {}
+                if getattr(link, "spoiler", False):
+                    view_kwargs["spoiler"] = True
+                author_id = getattr(getattr(message, "author", None), "id", None)
                 view = B.media_gallery_view(
                     link.platform, batch,
                     chunks[0] if is_first and caption_resolved and chunks else None,
                     link.url, part=batches_sent,
                     show_missing_caption=show_missing,
+                    owner_id=author_id,
+                    bot_owner_id=getattr(self, "owner_id", None),
+                    bot=self if getattr(self, "job_slots", None) is not None else None,
                     **view_kwargs,
                 )
-                sent = await self._reply(message, files=batch, view=view, **view_kwargs)
+                sent = await self._reply(message, files=batch, view=view,
+                                         spoiler=bool(view_kwargs.get("spoiler", False)))
                 for p in batch:
                     uploaded.add(p)
                 sent_files.extend(batch)

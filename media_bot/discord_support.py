@@ -85,11 +85,106 @@ def _quote(text: str) -> str:
     return "\n".join("> **" + line + "**" if line else ">" for line in text.splitlines())
 
 
+class _DeleteMediaButton(discord.ui.Button):
+    def __init__(self, *, owner_id: int | None = None, bot_owner_id: int | None = None) -> None:
+        super().__init__(label="Sil", emoji="🗑️", style=discord.ButtonStyle.secondary)
+        self.owner_id = owner_id
+        self.bot_owner_id = bot_owner_id
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        user_id = interaction.user.id
+        permissions = getattr(interaction.user, "guild_permissions", None)
+        can_manage = bool(getattr(permissions, "manage_messages", False))
+        allowed = (
+            user_id == self.owner_id
+            or (self.bot_owner_id and user_id == self.bot_owner_id)
+            or can_manage
+        )
+        if not allowed:
+            await interaction.response.send_message(
+                "Bu mesajı yalnızca bağlantıyı paylaşan veya mesaj yönetme izni olan kişi silebilir.",
+                ephemeral=True,
+            )
+            return
+        try:
+            await interaction.message.delete()
+        except discord.HTTPException:
+            await interaction.response.send_message("Mesaj silinemedi.", ephemeral=True)
+
+
+class _ExtractMp3Button(discord.ui.Button):
+    def __init__(self, *, bot, source_url: str, owner_id: int | None = None) -> None:
+        super().__init__(label="MP3", emoji="🎵", style=discord.ButtonStyle.secondary)
+        self.bot = bot
+        self.source_url = source_url
+        self.owner_id = owner_id
+        self._busy = False
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if self._busy:
+            await interaction.response.send_message("MP3 zaten hazırlanıyor.", ephemeral=True)
+            return
+        self._busy = True
+        import tempfile
+        from .download import DownloadError, download_media
+        from .links import parse_link
+        from .video_fit import extract_audio_mp3
+        from .youtube import download_youtube
+
+        link = parse_link(self.source_url)
+        if link is None:
+            self._busy = False
+            await interaction.response.send_message("Bağlantı desteklenmiyor.", ephemeral=True)
+            return
+        await interaction.response.defer()
+        limit_bytes = upload_limit(interaction, getattr(self.bot, "upload_bytes", 0))
+        try:
+            async with self.bot.job_slots.slot(interaction.user.id):
+                with tempfile.TemporaryDirectory(prefix="discord-mp3-") as tmp:
+                    folder = Path(tmp)
+                    if link.platform == "youtube":
+                        audio_path, _ = await download_youtube(
+                            link, folder, "mp3", limit_bytes,
+                            self.bot.cookie_file, self.bot.cobalt_url, self.bot.cobalt_key,
+                        )
+                    else:
+                        files, _ = await download_media(
+                            link, folder, limit_bytes,
+                            self.bot.cookie_file, self.bot.cobalt_url, self.bot.cobalt_key,
+                            self.bot.gallery_rs_path, user_id=interaction.user.id,
+                        )
+                        candidates = [
+                            p for p in files
+                            if p.suffix.lower() in {".mp3", ".mp4", ".mov", ".webm", ".m4v", ".m4a"}
+                        ]
+                        if not candidates:
+                            await interaction.followup.send("Ses çıkarılabilecek video bulunamadı.", ephemeral=True)
+                            return
+                        audio_path = folder / f"{link.platform}_audio.mp3"
+                        if not await extract_audio_mp3(candidates[0], audio_path, limit_bytes):
+                            await interaction.followup.send("MP3 çıkarılamadı veya boyut sınırını aşıyor.", ephemeral=True)
+                            return
+                    with audio_path.open("rb") as fh:
+                        await interaction.followup.send(
+                            file=discord.File(fh, filename=audio_path.name),
+                            view=source_button(link.url),
+                        )
+        except (DownloadError, ValueError) as exc:
+            await interaction.followup.send(f"MP3 alınamadı: {str(exc)[:300]}", ephemeral=True)
+        except Exception:
+            await interaction.followup.send("MP3 çıkarılırken hata oluştu.", ephemeral=True)
+        finally:
+            self._busy = False
+
+
 def media_gallery_view(platform: str, files: list[Path], caption: str | None,
                        source_url: str, *, part: int = 1,
                        show_missing_caption: bool = True,
                        descriptions: list[str] | None = None,
-                       spoiler: bool = False) -> discord.ui.LayoutView:
+                       spoiler: bool = False,
+                       owner_id: int | None = None,
+                       bot_owner_id: int | None = None,
+                       bot=None) -> discord.ui.LayoutView:
     label = {"instagram": "Instagram", "facebook": "Facebook", "reddit": "Reddit",
              "tiktok": "TikTok", "youtube": "YouTube", "x": "X", "threads": "Threads",
              "douyin": "Douyin", "weibo": "Weibo", "streamable": "Streamable",
@@ -123,8 +218,21 @@ def media_gallery_view(platform: str, files: list[Path], caption: str | None,
         ) if part)
         source = discord.ui.Button(label="Kaynak", emoji="🔗",
                                    style=discord.ButtonStyle.link, url=source_url)
-        details.append(discord.ui.Section(discord.ui.TextDisplay("-# " + meta), accessory=source)
-                       if meta else discord.ui.ActionRow(source))
+        if meta:
+            details.append(discord.ui.Section(discord.ui.TextDisplay("-# " + meta), accessory=source))
+            if owner_id is not None:
+                action_items: list[discord.ui.Item] = []
+                if bot is not None:
+                    action_items.append(_ExtractMp3Button(bot=bot, source_url=source_url, owner_id=owner_id))
+                action_items.append(_DeleteMediaButton(owner_id=owner_id, bot_owner_id=bot_owner_id))
+                details.append(discord.ui.ActionRow(*action_items))
+        else:
+            action_items = [source]
+            if owner_id is not None:
+                if bot is not None:
+                    action_items.append(_ExtractMp3Button(bot=bot, source_url=source_url, owner_id=owner_id))
+                action_items.append(_DeleteMediaButton(owner_id=owner_id, bot_owner_id=bot_owner_id))
+            details.append(discord.ui.ActionRow(*action_items))
         view.add_item(discord.ui.Container(*details, accent_color=COLORS.get(platform, 0x5865F2)))
         return view
     if visual:
@@ -146,10 +254,18 @@ def media_gallery_view(platform: str, files: list[Path], caption: str | None,
     elif part == 1 and not story_meta and show_missing_caption:
         children.append(discord.ui.TextDisplay("-# Gönderi açıklamasına erişilemiyor."))
     source = discord.ui.Button(label="Kaynak", emoji="🔗", style=discord.ButtonStyle.link, url=source_url)
+    has_video = any(p.suffix.lower() in VIDEO_SUFFIXES for p in visual)
+    extra_buttons: list[discord.ui.Item] = []
+    if owner_id is not None:
+        if bot is not None and has_video and part == 1:
+            extra_buttons.append(_ExtractMp3Button(bot=bot, source_url=source_url, owner_id=owner_id))
+        extra_buttons.append(_DeleteMediaButton(owner_id=owner_id, bot_owner_id=bot_owner_id))
     if story_meta:
         children.append(discord.ui.Section(discord.ui.TextDisplay("-# " + story_meta), accessory=source))
+        if extra_buttons:
+            children.append(discord.ui.ActionRow(*extra_buttons))
     else:
-        children.append(discord.ui.ActionRow(source))
+        children.append(discord.ui.ActionRow(source, *extra_buttons))
     view = discord.ui.LayoutView(timeout=None)
     view.add_item(discord.ui.Container(*children, accent_color=COLORS.get(platform, 0x5865F2)))
     return view
