@@ -14,6 +14,7 @@ from . import i18n
 from .bot_runtime import _upload_too_large
 from .cancel_view import CancelView
 from .guild_settings import SETTINGS
+from .job_queue import JOB_QUEUE
 from .links import PostLink
 from .maintenance import MAINTENANCE
 from .request_log import REQUESTS
@@ -100,7 +101,7 @@ class OrchestrationMixin:
         locale = B.i18n.locale_for_message(message)
         guild_settings_pre = SETTINGS.get(getattr(message.guild, "id", 0))
         channel_id = int(getattr(getattr(message, "channel", None), "id", 0) or 0)
-        if channel_id and not guild_settings_pre.channel_enabled(channel_id):
+        if channel_id and hasattr(guild_settings_pre, "channel_enabled") and not guild_settings_pre.channel_enabled(channel_id):
             return
         recent_links: dict[tuple[int, str], tuple[float, str]] = getattr(self, "_recent_links", None)
         if recent_links is None:
@@ -258,6 +259,18 @@ class OrchestrationMixin:
                                 )
                                 return
                     try:
+                        job_id = await asyncio.to_thread(
+                            JOB_QUEUE.enqueue,
+                            channel_id=int(getattr(message.channel, "id", 0) or 0),
+                            message_id=int(getattr(message, "id", 0) or 0),
+                            author_id=int(getattr(message.author, "id", 0) or 0),
+                            guild_id=int(getattr(message.guild, "id", 0) or 0),
+                            url=link.url,
+                            platform=link.platform,
+                        )
+                    except Exception:
+                        job_id = None
+                    try:
                         result = await self._handle_link(message, link, status_message=status_message)
                         if isinstance(result, tuple):
                             outcome, files = result[0], result[1]
@@ -323,6 +336,14 @@ class OrchestrationMixin:
                         )
                         if pending_target is not None and record_id:
                             pending_target.request_id = record_id
+                        if job_id is not None:
+                            try:
+                                if outcome in {"success", "pending", "skipped"}:
+                                    await asyncio.to_thread(JOB_QUEUE.mark_done, job_id)
+                                else:
+                                    await asyncio.to_thread(JOB_QUEUE.mark_failed, job_id)
+                            except Exception:
+                                pass
                         if outcome == "success" and channel_id:
                             if len(recent_links) >= 500:
                                 oldest = next(iter(recent_links))
@@ -380,6 +401,23 @@ class OrchestrationMixin:
     async def _reply(self, message: discord.Message, content: str = "", files: list[Path] | None = None,
                      *, embed: discord.Embed | None = None, view: discord.ui.View | None = None,
                      as_reply: bool | None = None, spoiler: bool = False) -> discord.Message:
+        # Proactively transcode videos that already exceed the guild upload limit
+        # instead of wasting a round-trip waiting for Discord HTTP 413.
+        if files and hasattr(self, "_fit_attachments"):
+            B = __import__("media_bot.bot", fromlist=[""])
+            try:
+                limit = B.upload_limit(message, getattr(self, "upload_bytes", 0))
+                oversize = any(
+                    p.is_file() and p.suffix.lower() in B.VIDEO_SUFFIXES and p.stat().st_size > limit
+                    for p in files
+                )
+            except OSError:
+                oversize = False
+            if oversize:
+                shrunk = await self._fit_attachments(files, message)
+                if shrunk:
+                    LOG.info("Proactively compressed %d oversized attachment(s) before upload", len(shrunk))
+                    files = shrunk
         try:
             return await self._reply_once(message, content, files, embed=embed, view=view,
                                           as_reply=as_reply, spoiler=spoiler)

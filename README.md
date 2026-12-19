@@ -312,3 +312,15 @@ https://www.tiktok.com/@user/video/123456789
 - **Reddit işlenmiyor:** +18 bilgisi doğrulanamazsa veya kanal NSFW değilse bot bağlantıyı reddeder.
 
 Token, çerez dosyası, SQLite veritabanı ve indirilen medya dosyalarını repoya göndermeyin.
+
+## Ek özellikler & yardımcı araçlar
+
+- **Spoiler desteği:** `||https://...||` şeklinde gönderilen bağlantılar Discord spoiler etiketiyle yüklenir.
+- **Mesaj altı aksiyonlar:** Videolarda `🎵 MP3`, tüm medya mesajlarında `🗑️ Sil` (paylaşan, moderatör veya sahip) düğmesi.
+- **Sağ tık menüsü:** Herhangi bir mesajda *Uygulamalar → Medyayı indir*.
+- **Slash komutları:** `/mp3` (herhangi bir videodan 128k MP3), `/playlist` (YouTube oynatma listesinden 1–5 video), `/ayar kanal:` ve `/ayar log_kanal:`.
+- **Kanal içi tekrar algılama:** Aynı kanalda son 10 dakikada başarıyla indirilen bir bağlantı tekrar atılırsa önceki mesaja bağlantı verir.
+- **Kalıcı iş kuyruğu:** Yeniden başlatma sırasında yarım kalan indirmeler açılışta otomatik kurtarılır (`data/job_queue.sqlite3`).
+- **Yerel durum paneli:** `HEALTH_PORT` açıkken `http://127.0.0.1:<port>/dashboard`.
+- **Güncelleme kontrolü:** `.\.venv\Scripts\python.exe scripts\check_updates.py` (`--upgrade` ile günceller; `CHECK_UPDATES=1` ise `start-bot.ps1` açılışta kontrol eder).
+- **Günlük canlı duman testi (Windows):** `powershell -File scripts\register-smoke-task.ps1` (`-Unregister` ile kaldırılır).

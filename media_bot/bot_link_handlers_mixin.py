@@ -321,8 +321,7 @@ class LinkHandlersMixin:
                     bot=self if getattr(self, "job_slots", None) is not None else None,
                     **view_kwargs,
                 )
-                sent = await self._reply(message, files=batch, view=view,
-                                         spoiler=bool(view_kwargs.get("spoiler", False)))
+                sent = await self._reply(message, files=batch, view=view, **view_kwargs)
                 for p in batch:
                     uploaded.add(p)
                 sent_files.extend(batch)

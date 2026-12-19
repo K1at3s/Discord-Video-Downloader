@@ -27,6 +27,7 @@ from .health import start_health_server
 from .highlight_state import HIGHLIGHTS, format_wait
 from .http import close_shared_clients
 from .indownio import is_rate_limited_message, resolve_indownio
+from .job_queue import JOB_QUEUE
 from .job_slots import JobSlots
 from .links import PostLink, find_links, parse_link  # noqa: F401
 from .maintenance import MAINTENANCE, env_enabled
@@ -240,6 +241,35 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         if (HIGHLIGHTS.enabled and HIGHLIGHTS.health_check_enabled
                 and (self._health_task is None or self._health_task.done())):
             self._health_task = asyncio.create_task(self._highlight_health_loop())
+        if not getattr(self, "_jobs_recovered", False):
+            self._jobs_recovered = True
+            task = asyncio.create_task(self._recover_pending_jobs())
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+
+    async def _recover_pending_jobs(self) -> None:
+        jobs = await asyncio.to_thread(JOB_QUEUE.claim_recoverable, limit=10)
+        if not jobs:
+            return
+        LOG.info("Recovering %d interrupted job(s) from persistent queue", len(jobs))
+        for job in jobs:
+            try:
+                channel = self.get_channel(job.channel_id) or await self.fetch_channel(job.channel_id)
+                msg = await channel.fetch_message(job.message_id)
+                link = parse_link(job.url)
+                if link is None:
+                    await asyncio.to_thread(JOB_QUEUE.mark_failed, job.id)
+                    continue
+                async with self.job_slots.slot(job.author_id):
+                    result = await self._handle_link(msg, link)
+                outcome = result[0] if isinstance(result, tuple) else (result or "success")
+                if outcome in {"success", "pending"}:
+                    await asyncio.to_thread(JOB_QUEUE.mark_done, job.id)
+                else:
+                    await asyncio.to_thread(JOB_QUEUE.mark_failed, job.id)
+            except Exception as exc:
+                LOG.warning("Could not recover job %s: %s", job.id, exc)
+                await asyncio.to_thread(JOB_QUEUE.mark_failed, job.id)
 
     def health_payload(self) -> dict:
         """Machine-readable status for the local ``/healthz`` endpoint."""

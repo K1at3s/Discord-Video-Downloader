@@ -410,4 +410,35 @@ def register_commands(bot) -> None:
         except Exception:
             await interaction.followup.send("İndirme sırasında bir hata oluştu.", ephemeral=True)
 
+    @tree.command(name=loc("playlist"), description=loc("YouTube oynatma listesinden ilk birkaç videoyu indir"))
+    @discord.app_commands.describe(
+        baglanti=loc("YouTube playlist bağlantısı"),
+        adet=loc("En fazla kaç video (1-5)"),
+    )
+    async def playlist(interaction: discord.Interaction, baglanti: str,
+                       adet: discord.app_commands.Range[int, 1, 5] = 3) -> None:
+        from .maintenance import MAINTENANCE
+        from .youtube import fetch_playlist_links
+
+        locale = i18n.locale_code(interaction)
+        if MAINTENANCE.active and interaction.user.id != bot.owner_id:
+            await interaction.response.send_message(MAINTENANCE.message, ephemeral=True)
+            return
+        if not bot._command_allowed(interaction):
+            await interaction.response.send_message(i18n.t("cooldown", locale), ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        links = await fetch_playlist_links(baglanti, limit=int(adet))
+        if not links:
+            await interaction.followup.send("Geçerli bir YouTube oynatma listesi veya video bulunamadı.", ephemeral=True)
+            return
+        await interaction.followup.send(f"📋 {len(links)} video sıraya alındı.", ephemeral=True)
+        adapter = InteractionMessage(interaction)
+        try:
+            async with bot.job_slots.slot(interaction.user.id):
+                for link in links:
+                    await bot._handle_link(adapter, link)
+        except Exception:
+            await interaction.followup.send("Oynatma listesi işlenirken hata oluştu.", ephemeral=True)
+
     bot.tree = tree
