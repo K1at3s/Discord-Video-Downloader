@@ -175,6 +175,7 @@ def normalize_vxtwitter(data: dict, *, include_quote: bool = True) -> dict | Non
         "likes": _first_metric(data.get("likes"), data.get("favorite_count")),
         "views": _first_metric(data.get("views"), data.get("view_count")),
         "media": {"all": media},
+        "reply_to": data.get("replyingToID") or data.get("in_reply_to_status_id_str") or data.get("in_reply_to_status_id"),
         "quote": normalize_vxtwitter(quote, include_quote=False) if include_quote and isinstance(quote, dict) else None,
     }
 
@@ -214,6 +215,7 @@ def normalize_syndication(data: dict, *, depth: int = 0) -> dict | None:
         "likes": _first_metric(data.get("favorite_count"), data.get("likes")),
         "views": _first_metric(data.get("view_count"), data.get("views"), data.get("ext_views")),
         "media": {"all": media},
+        "reply_to": data.get("in_reply_to_status_id_str") or data.get("in_reply_to_status_id"),
         "quote": normalize_syndication(quote, depth=depth + 1) if depth < 2 and isinstance(quote, dict) else None,
     }
 
@@ -269,6 +271,7 @@ def normalize_fxtwitter(data: dict, *, include_quote: bool = True) -> dict | Non
         "likes": _first_metric(data.get("likes"), data.get("favorite_count")),
         "views": _first_metric(data.get("views"), data.get("view_count")),
         "media": {"all": media},
+        "reply_to": data.get("replying_to_status") or data.get("in_reply_to_status_id_str"),
         "quote": normalize_fxtwitter(quote, include_quote=False) if include_quote and isinstance(quote, dict) else None,
     }
 
@@ -279,7 +282,7 @@ def _merge_post(base: dict | None, extra: dict | None) -> dict | None:
     if extra is None:
         return base
     merged = dict(base)
-    for key in ("id", "text", "created_at"):
+    for key in ("id", "text", "created_at", "reply_to"):
         if not merged.get(key) and extra.get(key):
             merged[key] = extra[key]
     base_author = dict(base.get("author") or {})
@@ -384,6 +387,34 @@ async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None
                 LOG.info("Nested X quote unavailable for %s: %s", quoted_id, exc)
         _remember_post(post_id, merged, enrich_quotes=enrich_quotes)
         return merged
+
+
+async def fetch_thread_chain(post_id: str, *, max_items: int = 6) -> list[dict]:
+    """Walk reply-to ancestors by the same author, ordered oldest to newest."""
+    if not re.fullmatch(r"\d{5,25}", post_id or ""):
+        return []
+    cap = max(1, min(int(max_items), 15))
+    chain: list[dict] = []
+    seen: set[str] = set()
+    current_id: str | None = post_id
+    author_handle: str | None = None
+    while current_id and len(chain) < cap:
+        if current_id in seen or not re.fullmatch(r"\d{5,25}", str(current_id)):
+            break
+        seen.add(str(current_id))
+        post = await fetch_post(str(current_id), enrich_quotes=False)
+        if not isinstance(post, dict) or not post.get("text"):
+            break
+        handle = ((post.get("author") or {}).get("screen_name") or "").strip().lower()
+        if author_handle is None:
+            author_handle = handle or None
+        elif author_handle and handle and handle != author_handle:
+            break
+        chain.append(post)
+        parent = post.get("reply_to")
+        current_id = str(parent).strip() if parent else None
+    chain.reverse()
+    return chain
 
 
 async def _avatar(url: str | None) -> Image.Image | None:

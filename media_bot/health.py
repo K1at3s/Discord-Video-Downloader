@@ -13,6 +13,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LOG = logging.getLogger(__name__)
 
 
+def _cache_hit_pct(cache: dict) -> float:
+    if cache.get("hit_rate") is not None:
+        return float(cache.get("hit_rate") or 0.0) * 100
+    hits = int(cache.get("hits") or 0)
+    misses = int(cache.get("misses") or 0)
+    total = hits + misses
+    return (100.0 * hits / total) if total else 0.0
+
+
 def render_dashboard_html(payload: dict) -> str:
     """Render a minimal, safe, self-contained HTML status dashboard."""
     esc = html.escape
@@ -24,12 +33,18 @@ def render_dashboard_html(payload: dict) -> str:
     uptime = f"{hours}s {mins}d {secs}sn"
     queue = payload.get("queue") or {}
     disk = payload.get("disk") or {}
-    media_cache = payload.get("media_cache") or {}
+    media_cache = payload.get("cache") or payload.get("media_cache") or {}
     card_cache = payload.get("card_cache") or {}
-    breakers = (payload.get("breakers") or {}).get("open") or {}
+    breakers_raw = payload.get("providers") if isinstance(payload.get("providers"), dict) else (payload.get("breakers") or {})
+    if isinstance(breakers_raw.get("open"), dict):
+        breakers = breakers_raw["open"]
+    else:
+        breakers = {k: v for k, v in breakers_raw.items() if isinstance(v, dict) and v.get("open")}
     backup = payload.get("backup") or {}
     db_maint = payload.get("db_maintenance") or {}
-    metrics_text = esc(str(payload.get("provider_metrics") or "Veri yok"))
+    metrics_text = esc(str(payload.get("provider_metrics_24h") or payload.get("provider_metrics") or "Veri yok"))
+    recent_requests = payload.get("recent_requests") or []
+    recent_errors = payload.get("recent_errors") or []
 
     if breakers:
         breaker_rows = "".join(
@@ -40,8 +55,41 @@ def render_dashboard_html(payload: dict) -> str:
     else:
         breaker_html = "<p class='muted'>Açık devre kesici yok.</p>"
 
-    mc_hit = float(media_cache.get("hit_rate") or 0.0) * 100
-    cc_hit = float(card_cache.get("hit_rate") or 0.0) * 100
+    if recent_errors:
+        err_items = "".join(
+            f"<li><code>{esc(str(row.get('platform', '?')))}</code> · "
+            f"{esc(str(row.get('user', '?')))} · "
+            f"{esc(str(row.get('detail', ''))[:160])}</li>"
+            for row in recent_errors[:10]
+            if isinstance(row, dict)
+        )
+        errors_html = f"<ul>{err_items}</ul>"
+    else:
+        errors_html = "<p class='muted'>Son 24 saatte hata kaydı yok.</p>"
+
+    if recent_requests:
+        req_rows = "".join(
+            "<tr>"
+            f"<td>{esc(str(row.get('platform', '?')))}</td>"
+            f"<td>{esc(str(row.get('outcome', '?')))}</td>"
+            f"<td>{esc(str(row.get('user', '?')))}</td>"
+            f"<td>{esc(str(row.get('guild', '?')))}</td>"
+            f"<td>{esc(str(row.get('files', 0)))}</td>"
+            f"<td>{esc(str(row.get('detail', ''))[:100])}</td>"
+            "</tr>"
+            for row in recent_requests[:20]
+            if isinstance(row, dict)
+        )
+        requests_html = (
+            "<table><thead><tr><th>Platform</th><th>Sonuç</th><th>Kullanıcı</th>"
+            "<th>Sunucu</th><th>Dosya</th><th>Detay</th></tr></thead>"
+            f"<tbody>{req_rows}</tbody></table>"
+        )
+    else:
+        requests_html = "<p class='muted'>Son 24 saatte istek kaydı yok.</p>"
+
+    mc_hit = _cache_hit_pct(media_cache)
+    cc_hit = _cache_hit_pct(card_cache)
     free_mb = disk.get("free_mb")
     disk_text = f"{free_mb} MB boş" if free_mb is not None else "Bilinmiyor"
     backup_last = esc(str(backup.get("last") or "Yok"))
@@ -68,6 +116,9 @@ def render_dashboard_html(payload: dict) -> str:
   .val {{ font-size: 20px; font-weight: 600; margin-top: 4px; }}
   .muted {{ color: #94a3b8; }}
   pre {{ background: #0b1220; border: 1px solid #334155; border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 12px; }}
+  table {{ width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }}
+  th, td {{ text-align: left; padding: 6px 8px; border-bottom: 1px solid #334155; }}
+  th {{ color: #94a3b8; font-weight: 600; font-size: 12px; }}
   a {{ color: #60a5fa; text-decoration: none; }}
 </style>
 </head>
@@ -84,6 +135,8 @@ def render_dashboard_html(payload: dict) -> str:
     <div class="card"><div class="label">Veritabanı</div><div class="val">{esc(db_text)}</div></div>
   </div>
   <div class="card" style="margin-bottom:14px"><div class="label">Açık Devre Kesiciler</div>{breaker_html}</div>
+  <div class="card" style="margin-bottom:14px"><div class="label">Son Hatalar (24s)</div>{errors_html}</div>
+  <div class="card" style="margin-bottom:14px"><div class="label">Son İstekler (24s)</div>{requests_html}</div>
   <div class="card"><div class="label">Sağlayıcı Metrikleri (24s)</div><pre>{metrics_text}</pre></div>
 </div>
 </body>

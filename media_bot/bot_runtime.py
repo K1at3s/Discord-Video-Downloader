@@ -41,19 +41,30 @@ def _configure_logging() -> None:
     console.setFormatter(formatter)
     root.addHandler(console)
 
-    raw = os.getenv("LOG_FILE", "data/bot.log").strip()
-    if raw.lower() in {"", "0", "off", "false"}:
-        return
-    try:
-        path = Path(raw).resolve()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = RotatingFileHandler(path, maxBytes=10 * 1024 * 1024,
-                                           backupCount=7, encoding="utf-8")
-    except OSError as exc:
-        logging.getLogger(__name__).warning("Log dosyasi acilamadi: %s", exc)
-        return
-    file_handler.setFormatter(formatter)
-    root.addHandler(file_handler)
+    raw = os.getenv("LOG_FILE", "logs/bot.log").strip()
+    if raw.lower() not in {"", "0", "off", "false"}:
+        try:
+            path = Path(raw).resolve()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            file_handler = RotatingFileHandler(path, maxBytes=10 * 1024 * 1024,
+                                               backupCount=7, encoding="utf-8")
+            file_handler.setFormatter(formatter)
+            root.addHandler(file_handler)
+        except OSError as exc:
+            logging.getLogger(__name__).warning("Log dosyasi acilamadi: %s", exc)
+
+    err_raw = os.getenv("ERROR_LOG_FILE", "logs/errors.log").strip()
+    if err_raw.lower() not in {"", "0", "off", "false"}:
+        try:
+            err_path = Path(err_raw).resolve()
+            err_path.parent.mkdir(parents=True, exist_ok=True)
+            err_handler = RotatingFileHandler(err_path, maxBytes=5 * 1024 * 1024,
+                                              backupCount=5, encoding="utf-8")
+            err_handler.setLevel(logging.WARNING)
+            err_handler.setFormatter(formatter)
+            root.addHandler(err_handler)
+        except OSError as exc:
+            logging.getLogger(__name__).warning("Hata log dosyasi acilamadi: %s", exc)
 
 
 def _prepare_temp_dir(root: Path) -> None:

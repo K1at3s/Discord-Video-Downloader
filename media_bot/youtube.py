@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -650,3 +652,94 @@ async def fetch_playlist_links(url: str, *, limit: int = 5) -> list[PostLink]:
         if len(links) >= cap:
             break
     return links
+
+
+_VTT_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _parse_vtt(text: str) -> str:
+    """Strip WebVTT headers, timestamps, tags, and rolling duplicates."""
+    lines: list[str] = []
+    skip_block = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            skip_block = False
+            continue
+        if skip_block:
+            continue
+        upper = line.upper()
+        if upper.startswith(("WEBVTT", "KIND:", "LANGUAGE:")):
+            continue
+        if upper.startswith(("NOTE", "STYLE", "REGION")):
+            skip_block = True
+            continue
+        if "-->" in line or line.isdigit():
+            continue
+        clean = html.unescape(_VTT_TAG_RE.sub("", line)).strip()
+        clean = re.sub(r"\s+", " ", clean)
+        if not clean:
+            continue
+        if lines and lines[-1] == clean:
+            continue
+        lines.append(clean)
+    return "\n".join(lines)
+
+
+async def fetch_youtube_transcript(url: str, *, lang: str = "tr,en",
+                                   cookie_file: Path | None = None) -> str | None:
+    """Download and clean YouTube subtitles/auto-captions as plain text."""
+    raw_url = (url or "").strip()
+    parts = urlsplit(raw_url)
+    host = (parts.hostname or "").lower().rstrip(".")
+    if parts.scheme != "https" or host not in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}:
+        return None
+    sub_lang = re.sub(r"[^A-Za-z0-9_.,-]", "", (lang or "tr,en").strip())[:40] or "tr,en"
+    preferred = [item.strip().lower() for item in sub_lang.split(",") if item.strip()]
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        cmd = [
+            sys.executable, "-m", "yt_dlp", "--no-config", "--no-playlist",
+            "--skip-download", "--write-sub", "--write-auto-sub",
+            "--sub-lang", sub_lang, "--sub-format", "vtt",
+            "--socket-timeout", "15",
+            "-o", str(folder / "sub.%(ext)s"),
+        ]
+        if cookie_file:
+            jar = netscape_jar(cookie_file)
+            if jar:
+                cmd.extend(("--cookies", str(jar)))
+        cmd.append(raw_url)
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            await asyncio.wait_for(proc.communicate(), timeout=35)
+        except (TimeoutError, asyncio.CancelledError):
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+            await proc.communicate()
+            return None
+        vtt_files = sorted(folder.glob("*.vtt"))
+        if not vtt_files:
+            return None
+
+        def _rank(path: Path) -> int:
+            name = path.name.lower()
+            for idx, code in enumerate(preferred):
+                if f".{code}." in name or name.endswith(f".{code}.vtt"):
+                    return idx
+            return len(preferred)
+
+        chosen = min(vtt_files, key=_rank)
+        try:
+            text = _parse_vtt(chosen.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            return None
+        return text or None
