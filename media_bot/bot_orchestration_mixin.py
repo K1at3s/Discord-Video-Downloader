@@ -274,14 +274,13 @@ class OrchestrationMixin:
                         result = await self._handle_link(message, link, status_message=status_message)
                         if isinstance(result, tuple):
                             outcome, files = result[0], result[1]
-                            if len(result) > 2:
-                                third = result[2]
-                                if isinstance(third, int) and not hasattr(third, "request_id"):
-                                    precomputed_bytes = third
-                                elif third is not None:
-                                    pending_target = third
-                            if len(result) > 3 and isinstance(result[3], int):
-                                precomputed_bytes = result[3]
+                            for extra in result[2:]:
+                                if isinstance(extra, int) and not isinstance(extra, bool) and not hasattr(extra, "request_id"):
+                                    precomputed_bytes = extra
+                                elif isinstance(extra, str) and extra and not detail:
+                                    detail = extra
+                                elif extra is not None and hasattr(extra, "request_id"):
+                                    pending_target = extra
                         elif result in {"success", "failure", "pending", "skipped"}:
                             outcome = result
                         elif result is None:
