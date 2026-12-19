@@ -6,6 +6,34 @@ Sağlayıcı sağlığını görmek için bot gerçek indirme denemelerinde `pla
 
 Bluesky ayrı bir resmî API akışıdır ve `provider_order()` yarışına dahil değildir. Herkese açık gönderi, metin ve görseller `public.api.bsky.app` üzerinden alınır; video oynatma listesi FFmpeg ile MP4'e aktarılır. Video boyutu sınırı aşarsa HLS listesindeki daha düşük kalite denenir; aynı anda en fazla iki FFmpeg işi çalışır. Ücretsiz ve anahtarsız erişim için üçüncü taraf embed düzelticisi kullanılmaz. API 429 dönerse `Retry-After` en fazla üç saniye beklenerek bir kez tekrar denenir. Gönderi, hesap veya resmî moderasyon servisi yetişkin içerik etiketi döndürürse NSFW kanal ve günlük +18 kota uygulanır. Anonim API'nin döndürmediği veya hiç etiketlenmemiş içerik bu denetimle saptanamaz.
 
+## Güncel sağlayıcı özeti (21 platform)
+
+Aşağıdaki tablo `media_bot/download.py` (`provider_order()`), `media_bot/youtube.py`, `media_bot/bluesky.py` ve `media_bot/spotify.py` içindeki **mevcut aktif rotaları** gösterir. Yerel Cobalt açıksa desteklenen platformlarda 2. sıraya (`cobalt`), `GALLERY_DL_RS_PATH` tanımlıysa desteklenen platformlarda son sıraya (`gallery-dl-rs`) eklenir.
+
+| Platform | Aktif rotalar (Cobalt hariç) | Cobalt | Not |
+| --- | --- | --- | --- |
+| **Instagram** | `embed`, `indown`, `fastdl`, `snapsave`, `indownio`, `vette`, `gendownload`, `gallery-dl`, `yt-dlp`, `instaloader`, `you-get` (11) | Evet | Hikâye/öne çıkan bağlantılarında post-only rotalar (`embed`, `instaloader`, `fastdl`, `snapsave`) atlanır |
+| **TikTok** | `direct` (TikWM), `ssstik`, `tnktok`, `snaptik`, `tikdownloader`, `savetik`, `gendownload`, `yt-dlp`, `gallery-dl`, `btch` (10) | Evet | `/photo/` bağlantılarında `yt-dlp` atlanır |
+| **X (Twitter)** | `direct` (Syndication/VxTwitter/FxEmbed/FixupX/ReactTweet), `x2twitter`, `tvd`, `savetwt`, `tweeload`, `gendownload`, `gallery-dl`, `yt-dlp`, `vxtwitter`, `you-get` (10) | Evet | Kart + `media_gallery_view`; `/thread` flood zinciri desteği |
+| **Facebook** | `direct`, `facebed`, `gendownload`, `snapsave`, `getfvid`, `gallery-dl`, `yt-dlp`, `vette` (8) | Evet | `snapsave`, `getfvid`, `vette` yalnızca video bağlantılarında |
+| **Threads** | `lovethreads`, `threadsdl`, `threadster`, `ctweb`, `threads-page`, `yt-dlp`, `vette` (7) | Hayır | `/share/`, `/t/`, `/s/` kısa linkleri çerez varsa çözümlenir |
+| **Reddit** | `rapidsave`, `redditdownloader`, `vette`, `gallery-dl`, `yt-dlp`, `direct` (6) | Evet | Görsel/galeri linklerinde `yt-dlp` atlanır |
+| **Douyin** | `direct` (SSR), `weibovideo` (`www.weibovideo.com`), `snapdouyin`, `tikdownloader`, `savetik`, `yt-dlp` (6) | Hayır | `direct` anonim `ttwid` çereziyle filigransız `play` akışı alır |
+| **Pinterest** | `savepin`, `direct`, `gallery-dl`, `yt-dlp`, `gendownload` (5) | Evet | Video + görsel pini |
+| **Weibo** | `direct` (misafir çerezli), `weibovideo` (`www.weibovideo.com`), `gallery-dl`, `yt-dlp` (4) | Hayır | `direct` 720p ve altı varyantı limit altında seçer |
+| **Streamable** | `direct` (resmî API), `streamabledl`, `yt-dlp` (3) | Evet | Tam boy MP4 tercih edilir |
+| **Vimeo** | `direct` (`player.vimeo.com/.../config`), `yt-dlp`, `gallery-dl` (3) | Evet | Doğrudan MP4 akışı |
+| **Twitch** | `direct` (`gql.twitch.tv/gql` `VideoAccessToken_Clip`), `yt-dlp`, `gallery-dl` (3) | Evet | Klip indirme |
+| **Tumblr** | `direct`, `gallery-dl`, `yt-dlp` (3) | Evet | Görsel ve video gönderileri |
+| **Bilibili** | `direct` (`api.bilibili.com` view+playurl), `yt-dlp`, `gallery-dl` (3) | Evet | Video akışı |
+| **SoundCloud** | `yt-dlp` (MP3), `gallery-dl` (2) | Evet (`audio=True`) | Doğrudan ses/MP3 |
+| **Snapchat** | `direct`, `yt-dlp` (2) | Evet | Spotlight / herkese açık hikâye |
+| **Loom** | `direct` (`transcoded-url`), `yt-dlp` (2) | Evet | Paylaşım videoları |
+| **VK** | `yt-dlp`, `gallery-dl` (2) | Evet | Video ve `?z=` bağlantıları |
+| **YouTube** | `gendownload`, `convert1s`, `yt-dlp` (EJS+Deno) (+ yerel `cobalt`) | Evet | MP3/360p/720p/1080p seçimi, `/playlist`, `/altyazi` |
+| **Bluesky** | Resmî AppView API (`public.api.bsky.app`) + FFmpeg HLS | Hayır | Ayrı akış; yetişkin etiket denetimi dahili |
+| **Spotify** | Sayfa meta verisi → YouTube eşleşmesi → YouTube yolları (cookie'siz) | Dolaylı | Parça ve bölüm MP3 |
+
 ## Aralık 2026 güncellemesi (11 Aralık 2026)
 
 Bu turda tüm platformların sağlayıcıları yeniden tarandı; canlı yoklamalar aşağıda "Bugün" olarak işaretli. Ana sonuçlar:
@@ -213,6 +241,7 @@ Güncel rota sayıları (Cobalt hariç taban sayılar): Instagram 11, TikTok 9, 
 | Yol | Tür | Doğrulama |
 | --- | --- | --- |
 | [GenDownload](https://gendownload.com/api-docs) | Ücretsiz barındırılan web API | Kısa herkese açık örnekte MP3 (179.685 bayt) ve 360p MP4 (742.165 bayt) tam akıştan indirildi. Önceki bazı isteklerde geçici bağlantı hataları görüldü. |
+| [Convert1s](https://hub.convert1s.com/) | Ücretsiz barındırılan web API | Asenkron dönüştürme işi açar ve tamamlanınca indirir; gerçek şarkı MP3 (2,8 MB) ve 720p MP4 doğrulandı. |
 | [Cobalt](https://github.com/imputnet/cobalt/blob/main/api/README.md) | Açık kaynak, mevcut yerel API | YouTube.js tabanlı. Kısa herkese açık örnekte MP3 (305.708 bayt) ve 360p MP4 (742.287 bayt) gerçekten indirildi. |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Ücretsiz Python indiricisi | 12 Kasım'da Spotify parçasına eşlenen YouTube kaydı alternatif oynatıcı istemcisiyle 3,1 MB MP3 olarak indirildi; başka bağlantılarda 403 görülebilir. |
 
@@ -253,7 +282,7 @@ GenDownload farklı bir barındırma yedeğidir; çıkarıcı motorunun `yt-dlp`
 Sayılar `media_bot/download.py` içindeki `provider_order()` fonksiyonundan çıkar. Kurulumunuza göre güncel listeyi görmek için:
 
 ```powershell
-.\.venv\Scripts\python.exe -c "from media_bot.download import provider_order; platforms=('instagram','tiktok','facebook','x','reddit','threads','douyin','weibo','streamable'); [print(p, len(provider_order(p)), len(provider_order(p, cobalt_enabled=True)), ', '.join(provider_order(p, cobalt_enabled=True))) for p in platforms]"
+.\.venv\Scripts\python.exe -c "from media_bot.download import provider_order; platforms=('instagram','tiktok','facebook','x','reddit','threads','douyin','weibo','streamable','pinterest','vimeo','twitch','soundcloud','tumblr','snapchat','loom','vk','bilibili'); [print(p, len(provider_order(p)), len(provider_order(p, cobalt_enabled=True)), ', '.join(provider_order(p, cobalt_enabled=True))) for p in platforms]"
 ```
 
 Her satır sırasıyla platformu, Cobalt kapalı/açık rota sayısını ve Cobalt açık rotaları verir. `GALLERY_DL_RS_PATH` ayarlanmışsa `gallery_rs_enabled=True` ile tekrar çalıştırın. Bunlar eşit kapsamlı veya tamamen bağımsız motorlar değildir. GenDownload uzak sunucusu `yt-dlp` ile aynı çıkarıcıyı kullanıyor olabilir. Gizli veya izin isteyen gönderilere hiçbir yedek garanti vermez.
