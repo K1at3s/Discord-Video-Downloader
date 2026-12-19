@@ -50,7 +50,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertFalse(provider_skip(PostLink("reddit", "https://i.redd.it/abc.gifv"), "gallery-dl"))
 
     def test_added_platforms_have_real_routes(self):
-        self.assertEqual(provider_order("threads"), ("lovethreads", "threadsdl", "threadster", "ctweb", "threads-page", "yt-dlp", "vette"))
+        self.assertEqual(provider_order("threads"), ("threadsdl", "threadster", "lovethreads", "ctweb", "threads-page", "yt-dlp", "vette"))
         self.assertIn("fastdl", provider_order("instagram"))
         self.assertIn("ssstik", provider_order("tiktok"))
         self.assertIn("tnktok", provider_order("tiktok"))
@@ -66,7 +66,7 @@ class ProviderOrderTests(unittest.TestCase):
         # TikTokIO's endpoint now redirects to its homepage (301), so the
         # dormant client stays out of the live rotation.
         self.assertNotIn("tiktokio", provider_order("tiktok"))
-        self.assertEqual(provider_order("douyin"), ("direct", "weibovideo", "snapdouyin", "tikdownloader", "savetik", "yt-dlp"))
+        self.assertEqual(provider_order("douyin"), ("direct", "savetik", "tikdownloader", "weibovideo", "snapdouyin", "yt-dlp"))
         self.assertIn("getfvid", provider_order("facebook"))
         self.assertIn("facebed", provider_order("facebook"))
         self.assertEqual(provider_order("weibo"), ("direct", "weibovideo", "gallery-dl", "yt-dlp"))
