@@ -286,7 +286,7 @@ class DirectProviderExtraTests(unittest.IsolatedAsyncioTestCase):
         out = tmp / "a.mp4"
         responses = [
             StreamResponse(302, {"location": "https://video.twimg.com/final.mp4"}, redirect=True),
-            StreamResponse(200, {"content-type": "video/mp4", "content-length": "4"}, [b"abcd"]),
+            StreamResponse(200, {"content-type": "video/mp4", "content-length": "8"}, [b"\x00\x00\x00\x08ftyp"]),
         ]
 
         class Client:
@@ -295,7 +295,7 @@ class DirectProviderExtraTests(unittest.IsolatedAsyncioTestCase):
 
         ok = await _stream(Client(), "https://video.twimg.com/a.mp4", "x", out, 10)
         self.assertTrue(ok)
-        self.assertEqual(out.read_bytes(), b"abcd")
+        self.assertEqual(out.read_bytes(), b"\x00\x00\x00\x08ftyp")
 
         out2 = tmp / "b.mp4"
         bad_type = StreamResponse(200, {"content-type": "text/html"}, [b"x"])
