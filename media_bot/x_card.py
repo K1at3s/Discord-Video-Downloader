@@ -21,6 +21,33 @@ LOG = logging.getLogger(__name__)
 # The normalize pass merges several public APIs, so reuse the result briefly.
 _X_POST_CACHE: dict[str, tuple[float, dict, bool]] = {}
 X_POST_CACHE_TTL = 45.0
+# In-flight lookups, so the card and the direct downloader share one fetch.
+_X_POST_INFLIGHT: dict[tuple[str, bool], asyncio.Future] = {}
+# cdn.syndication.twimg.com often answers 403 for every request from one IP;
+# after a few such answers skip it for a while instead of paying the round trip.
+SYNDICATION_MAX_FAILURES = 3
+SYNDICATION_COOLDOWN = 600.0
+_SYNDICATION_STATE = {"failures": 0, "disabled_until": 0.0}
+# Once one primary source answered, wait at most this long for the slower ones.
+PRIMARY_SOFT_DEADLINE = 0.8
+
+
+def syndication_allowed() -> bool:
+    return time.monotonic() >= _SYNDICATION_STATE["disabled_until"]
+
+
+def _syndication_result(ok: bool, status: int | None = None) -> None:
+    if ok:
+        _SYNDICATION_STATE["failures"] = 0
+        _SYNDICATION_STATE["disabled_until"] = 0.0
+        return
+    if status not in (401, 403, 429):
+        return
+    _SYNDICATION_STATE["failures"] += 1
+    if _SYNDICATION_STATE["failures"] >= SYNDICATION_MAX_FAILURES:
+        _SYNDICATION_STATE["failures"] = 0
+        _SYNDICATION_STATE["disabled_until"] = time.monotonic() + SYNDICATION_COOLDOWN
+        LOG.info("X Syndication disabled for %.0f s after repeated %s", SYNDICATION_COOLDOWN, status)
 
 
 def _cached_post(post_id: str, *, enrich_quotes: bool) -> dict | None:
@@ -316,10 +343,37 @@ async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None
     cached = _cached_post(post_id, enrich_quotes=enrich_quotes)
     if cached is not None:
         return cached
-    primary_sources = (
-        ("X Syndication", "https://cdn.syndication.twimg.com/tweet-result"),
-        ("VxTwitter", f"https://api.vxtwitter.com/i/status/{post_id}"),
-        ("FxEmbed v2", f"https://api.fxtwitter.com/2/status/{post_id}"),
+    # An enriched lookup in flight also satisfies a plain one.
+    keys = [(post_id, True)] if enrich_quotes else [(post_id, False), (post_id, True)]
+    for key in keys:
+        pending = _X_POST_INFLIGHT.get(key)
+        if pending is not None:
+            return await asyncio.shield(pending)
+    key = (post_id, enrich_quotes)
+    future: asyncio.Future = asyncio.get_running_loop().create_future()
+    _X_POST_INFLIGHT[key] = future
+    try:
+        result = await _fetch_post_uncached(post_id, enrich_quotes=enrich_quotes)
+    except BaseException:
+        # Waiters treat a failed or cancelled leader as "no metadata".
+        if not future.done():
+            future.set_result(None)
+        raise
+    else:
+        future.set_result(result)
+        return result
+    finally:
+        _X_POST_INFLIGHT.pop(key, None)
+
+
+async def _fetch_post_uncached(post_id: str, *, enrich_quotes: bool) -> dict | None:
+    primary_sources = tuple(
+        source for source in (
+            ("X Syndication", "https://cdn.syndication.twimg.com/tweet-result"),
+            ("VxTwitter", f"https://api.vxtwitter.com/i/status/{post_id}"),
+            ("FxEmbed v2", f"https://api.fxtwitter.com/2/status/{post_id}"),
+        )
+        if source[0] != "X Syndication" or syndication_allowed()
     )
     fallback_sources = (
         ("FxEmbed", f"https://api.fxtwitter.com/status/{post_id}"),
@@ -336,6 +390,8 @@ async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None
             try:
                 params = {"id": post_id, "token": "0", "lang": "tr"} if name == "X Syndication" else None
                 response = await client.get(url, params=params)
+                if name == "X Syndication":
+                    _syndication_result(response.is_success, response.status_code)
                 response.raise_for_status()
                 payload = response.json()
                 if not isinstance(payload, dict):
@@ -353,7 +409,9 @@ async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None
                 LOG.info("%s metadata unavailable for %s: %s", name, post_id, exc)
                 return None
 
-        for post in await asyncio.gather(*(_query(name, url) for name, url in primary_sources)):
+        for post in await _gather_soft(
+            [_query(name, url) for name, url in primary_sources], PRIMARY_SOFT_DEADLINE,
+        ):
             if isinstance(post, dict) and post.get("text"):
                 merged = _merge_post(merged, post)
 
@@ -375,10 +433,11 @@ async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None
         quoted = merged.get("quote")
         quoted_id = quoted.get("id") if isinstance(quoted, dict) else None
         if (enrich_quotes and isinstance(quoted_id, str) and re.fullmatch(r"\d{5,25}", quoted_id)
-                and isinstance(quoted, dict) and not quoted.get("quote")):
+                and isinstance(quoted, dict) and not quoted.get("quote") and syndication_allowed()):
             try:
                 detail = await client.get("https://cdn.syndication.twimg.com/tweet-result",
                                           params={"id": quoted_id, "token": "0", "lang": "tr"})
+                _syndication_result(detail.is_success, detail.status_code)
                 detail.raise_for_status()
                 full_quote = normalize_syndication(detail.json())
                 if full_quote:
@@ -387,6 +446,38 @@ async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None
                 LOG.info("Nested X quote unavailable for %s: %s", quoted_id, exc)
         _remember_post(post_id, merged, enrich_quotes=enrich_quotes)
         return merged
+
+
+async def _gather_soft(coros: list, soft_deadline: float) -> list:
+    """Like gather, but once one result has text stop waiting after ``soft_deadline``.
+
+    Results still running at the deadline are cancelled and reported as None.
+    """
+    tasks = [asyncio.ensure_future(coro) for coro in coros]
+    try:
+        pending = set(tasks)
+        deadline: float | None = None
+        while pending:
+            timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+            done, pending = await asyncio.wait(pending, timeout=timeout,
+                                               return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                break
+            if deadline is None and any(
+                not task.cancelled() and task.exception() is None
+                and isinstance(task.result(), dict) and task.result().get("text")
+                for task in done
+            ):
+                deadline = time.monotonic() + soft_deadline
+        return [
+            task.result() if task.done() and not task.cancelled() and task.exception() is None else None
+            for task in tasks
+        ]
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def fetch_thread_chain(post_id: str, *, max_items: int = 6) -> list[dict]:

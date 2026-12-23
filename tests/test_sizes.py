@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from media_bot.links import PostLink
-from media_bot.sizes import _head_size, _length_from_headers, estimate_reddit_media_bytes, estimate_urls_bytes
+from media_bot.sizes import _REDDIT_ESTIMATES, _head_size, _length_from_headers, estimate_reddit_media_bytes, estimate_urls_bytes
 
 
 class FakeResponse:
@@ -134,5 +134,11 @@ class SizesTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.sizes.estimate_urls_bytes", AsyncMock(return_value=123)):
             self.assertEqual(await estimate_reddit_media_bytes(link), 123)
 
+        # A second caller within the TTL shares the first answer (no refetch).
+        with patch("media_bot.sizes.shared_client", side_effect=AssertionError("refetched")):
+            self.assertEqual(await estimate_reddit_media_bytes(link), 123)
+
+        _REDDIT_ESTIMATES.clear()
         with patch("media_bot.sizes.shared_client", side_effect=httpx.HTTPError("boom")):
             self.assertIsNone(await estimate_reddit_media_bytes(link))
+        _REDDIT_ESTIMATES.clear()

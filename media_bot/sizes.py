@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from urllib.parse import urljoin
 
 import httpx
@@ -91,10 +92,36 @@ async def estimate_urls_bytes(urls: list[str], *, timeout: float = 3.0,
     return sum(known) if known else None
 
 
+# The Reddit handler and download_media both ask for the same estimate; share
+# one request (in flight or answered moments ago) instead of fetching twice.
+_REDDIT_ESTIMATES: dict[str, tuple[float, asyncio.Future]] = {}
+REDDIT_ESTIMATE_TTL = 30.0
+
+
 async def estimate_reddit_media_bytes(link: PostLink, *, timeout: float = 4.0) -> int | None:
     """Fetch the public Reddit JSON only to estimate the media total."""
     if link.platform != "reddit" or not link.post_id:
         return None
+    now = time.monotonic()
+    for key, (stamp, _) in list(_REDDIT_ESTIMATES.items()):
+        if now - stamp > REDDIT_ESTIMATE_TTL:
+            _REDDIT_ESTIMATES.pop(key, None)
+    entry = _REDDIT_ESTIMATES.get(link.post_id)
+    if entry is not None and entry[1].get_loop() is asyncio.get_running_loop():
+        return await asyncio.shield(entry[1])
+    future: asyncio.Future = asyncio.get_running_loop().create_future()
+    _REDDIT_ESTIMATES[link.post_id] = (now, future)
+    try:
+        result = await _estimate_reddit_media_bytes(link, timeout=timeout)
+    except BaseException:
+        _REDDIT_ESTIMATES.pop(link.post_id, None)
+        future.set_result(None)
+        raise
+    future.set_result(result)
+    return result
+
+
+async def _estimate_reddit_media_bytes(link: PostLink, *, timeout: float) -> int | None:
     try:
         from .direct_providers import reddit_media_urls, remember_reddit_media
 

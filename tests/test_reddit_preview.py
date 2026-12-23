@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import discord
 
@@ -11,6 +11,12 @@ from media_bot.reddit_post import RedditPost
 
 
 class RedditPreviewTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # Keep the progress-only size estimate offline.
+        patcher = patch("media_bot.bot.estimate_reddit_media_bytes", AsyncMock(return_value=None))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     async def test_short_text_post_prefers_full_body_over_discord_excerpt(self):
         link = PostLink("reddit", "https://www.reddit.com/r/opencode/s/ykPZRiQsc9")
         source = discord.Embed(title="DeepSeek V4.1 Flash", description="I'm the founder of Sable.",

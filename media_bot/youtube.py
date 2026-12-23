@@ -488,7 +488,7 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
                 LOG.info("YouTube %s served from media cache via %s", choice, cached.provider)
                 return usable[0], cached.provider
         if hasattr(MEDIA_CACHE, "singleflight_start"):
-            sf_key = MEDIA_CACHE._key("youtube", link.url, bool(cookie_file), cache_variant)
+            sf_key = MEDIA_CACHE.key_for("youtube", link.url, bool(cookie_file), cache_variant)
             leader, fut = await MEDIA_CACHE.singleflight_start(sf_key)
             if not leader:
                 try:

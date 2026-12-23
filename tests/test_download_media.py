@@ -16,6 +16,13 @@ def make_tmp(self):
 
 
 class DownloadMediaTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # The early Reddit size estimate makes real HTTP calls; unit tests
+        # must stay offline (it cost ~0.5 s per test and leaked sockets).
+        patcher = patch("media_bot.download.estimate_reddit_media_bytes", AsyncMock(return_value=None))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     async def test_cache_hit_and_singleflight_follower(self):
         tmp = make_tmp(self)
         link = PostLink("reddit", "https://www.reddit.com/r/a/comments/abc123/c", "abc123")

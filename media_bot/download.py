@@ -44,6 +44,10 @@ STORY_FIRST_TIMEOUT = 12
 # Highlight albums can contain many media items and take longer to finish than
 # a single story. Let indown complete its whole gallery before falling back.
 HIGHLIGHT_FIRST_TIMEOUT = 45
+# Without a remembered provider every route used to start at once, so the two
+# fastest ones downloaded the same files twice. Start them a little apart; a
+# provider that has not started when another one claims the stream never runs.
+STREAM_RACE_STAGGER = 0.5
 NO_MEDIA_RESULTS = {"no usable media", "no uploadable media"}
 PRIVATE_HINTS = ("login", "private", "authrequired")
 BOT_CHECK_HINTS = (
@@ -223,13 +227,13 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     if platform not in supported:
         raise ValueError("Desteklenmeyen platform")
     if platform == "instagram":
-        providers = ("embed", "vette", "indown", "fastdl", "snapsave", "indownio", "gendownload", "gallery-dl", "yt-dlp", "instaloader")
+        providers = ("embed", "vette", "indown", "fastdl", "snapsave", "indownio", "gallery-dl", "yt-dlp", "instaloader")
     elif platform == "tiktok":
-        providers = ("direct", "ssstik", "savetik", "tnktok", "gallery-dl", "yt-dlp", "snaptik", "tikdownloader", "gendownload")
+        providers = ("direct", "ssstik", "savetik", "tnktok", "gallery-dl", "yt-dlp", "snaptik", "tikdownloader")
     elif platform == "facebook":
-        providers = ("direct", "gallery-dl", "facebed", "yt-dlp", "getfvid", "gendownload", "snapsave", "vette")
+        providers = ("direct", "gallery-dl", "facebed", "yt-dlp", "getfvid", "snapsave", "vette")
     elif platform == "x":
-        providers = ("direct", "vxtwitter", "tvd", "x2twitter", "tweeload", "savetwt", "gendownload", "gallery-dl", "yt-dlp")
+        providers = ("direct", "vxtwitter", "tvd", "x2twitter", "tweeload", "gallery-dl", "yt-dlp")
     elif platform == "threads":
         providers = ("threadsdl", "threadster", "lovethreads", "ctweb", "threads-page", "yt-dlp", "vette")
     elif platform == "douyin":
@@ -239,7 +243,7 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     elif platform == "streamable":
         providers = ("direct", "streamabledl", "yt-dlp")
     elif platform == "pinterest":
-        providers = ("savepin", "direct", "gallery-dl", "yt-dlp", "gendownload")
+        providers = ("savepin", "direct", "gallery-dl", "yt-dlp")
     elif platform == "vimeo":
         providers = ("direct", "yt-dlp", "gallery-dl")
     elif platform == "twitch":
@@ -270,8 +274,6 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
         providers += ("you-get",)
     elif platform == "instagram":
         providers += ("you-get",)
-    elif platform == "tiktok":
-        providers += ("btch",)
     if gallery_rs_enabled and platform in {"instagram", "facebook", "reddit", "x", "tiktok", "threads", "weibo"}:
         providers += ("gallery-dl-rs",)
     return providers
@@ -809,7 +811,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
     async def _race_streaming(ordered: list[str], priority: str | None, grace: float) -> tuple[list[Path], str] | None:
         providers = list(ordered)
         if priority is None or priority not in providers:
-            return await _race_all_streaming(providers)
+            return await _race_all_streaming(providers, stagger=STREAM_RACE_STAGGER)
 
         rest = [name for name in providers if name != priority]
         primary = asyncio.create_task(attempt(priority, stream=True, allow_claim=True))
@@ -834,7 +836,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                 # reset claim state only if nothing was emitted
                 if not stream_emitted:
                     stream_claim["winner"] = None
-                return await _race_all_streaming(rest)
+                return await _race_all_streaming(rest, stagger=STREAM_RACE_STAGGER)
 
             # grace expired, primary still running
             if stream_claim["winner"] == priority:
@@ -867,7 +869,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                         return _partial_stream_result()
                     if not stream_emitted:
                         stream_claim["winner"] = None
-                    return await _race_all_streaming(rest)
+                    return await _race_all_streaming(rest, stagger=STREAM_RACE_STAGGER)
                 extra_waited += step
 
             if stream_claim["winner"] == priority:
@@ -884,7 +886,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                 except BaseException:
                     result = None
                 return result or _partial_stream_result()
-            others = asyncio.create_task(_race_all_streaming(rest))
+            others = asyncio.create_task(_race_all_streaming(rest, stagger=STREAM_RACE_STAGGER))
             try:
                 pending = {primary, others}
                 while pending:
