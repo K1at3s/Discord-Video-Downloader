@@ -35,6 +35,7 @@ class PostLink:
     url: str
     post_id: str | None = None
     spoiler: bool = False
+    is_short: bool = False
 
 
 def _host(hostname: str, domain: str) -> bool:
@@ -151,7 +152,9 @@ def parse_link(raw: str) -> PostLink | None:
             match = re.fullmatch(r"/(?:shorts|live)/([A-Za-z0-9_-]{11})/?", path)
             video_id = match.group(1) if match else None
         if video_id:
-            return PostLink("youtube", f"https://www.youtube.com/watch?v={video_id}", video_id)
+            is_short = path.lower().startswith("/shorts/")
+            return PostLink("youtube", f"https://www.youtube.com/watch?v={video_id}", video_id,
+                            is_short=is_short)
     elif _host(host, "pinterest.com") or _host(host, "pinterest.co.uk") or host == "pin.it":
         if host == "pin.it" or re.search(r"/pin/\d+", path):
             return PostLink("pinterest", clean)

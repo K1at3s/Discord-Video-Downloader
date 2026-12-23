@@ -309,6 +309,9 @@ class InteractionMessage:
         # Interaction responses do not support message-only options.
         kwargs.pop("mention_author", None)
         kwargs.pop("suppress_embeds", None)
+        # discord.py validates explicitly supplied views and rejects None.
+        # Callers commonly pass optional fields through the message adapter.
+        kwargs = {key: value for key, value in kwargs.items() if value is not None}
         if self.interaction.response.is_done():
             return await self.interaction.followup.send(content=content or None, **kwargs)
         return await self.interaction.response.send_message(content=content or None, **kwargs)

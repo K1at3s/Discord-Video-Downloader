@@ -19,6 +19,7 @@ from .discord_support import ThreadMessage, VIDEO_SUFFIXES
 from .download import DownloadError
 from .errors import user_message
 from .guild_settings import QUALITY_CHOICES, SETTINGS
+from .highlight_state import highlight_id
 from .links import PostLink
 from .limits import attachment_batches
 from .metadata_fallback import Preview
@@ -110,6 +111,10 @@ class LinkHandlersMixin:
         if link.platform == "youtube":
             limit = B.upload_limit(message, self.upload_bytes)
             quality = self._youtube_quality(message)
+            if link.is_short or "/shorts/" in urlsplit(link.url).path.lower():
+                # Shorts use the highest format that can fit the upload limit;
+                # skip the interactive quality picker for these links.
+                quality = "1080"
             if quality == "sor":
                 view = B.YoutubeChoiceView(bot=self, source_message=message, link=link,
                                          title=i18n.t("youtube_title", locale),
@@ -343,7 +348,12 @@ class LinkHandlersMixin:
                     media, winner = await B.download_media(
                         link, folder, limit_bytes, self.cookie_file,
                         self.cobalt_url, self.cobalt_key, self.gallery_rs_path,
-                        user_id=user_id, on_file=on_stream_file,
+                        user_id=user_id,
+                        # Highlight providers may time out after producing a
+                        # partial album. Sending streamed files here would expose
+                        # that partial result, then resend files from the final
+                        # provider result. Send highlights once after resolution.
+                        on_file=None if highlight_id(link.url) else on_stream_file,
                     )
                 except DownloadError as exc:
                     error = exc
