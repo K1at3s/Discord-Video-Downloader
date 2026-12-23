@@ -84,6 +84,16 @@ STATS_OWNER_ID = _parse_owner_id()
 PRESENCE_TEXT = "made by hakixld"
 
 
+def _probe_summary(directory: Path) -> dict | None:
+    """Last periodic provider probe, without per-sample rows, for /healthz."""
+    from .provider_probe import load_summary
+
+    summary = load_summary(directory)
+    if not summary:
+        return None
+    return {"ran_at": summary.get("ran_at"), "dead": summary.get("dead") or []}
+
+
 def _has_media(post: dict) -> bool:
     """True when the post or its quoted post carries downloadable media."""
     quoted = post.get("quote") if isinstance(post.get("quote"), dict) else {}
@@ -241,6 +251,12 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         if (HIGHLIGHTS.enabled and HIGHLIGHTS.health_check_enabled
                 and (self._health_task is None or self._health_task.done())):
             self._health_task = asyncio.create_task(self._highlight_health_loop())
+        if not getattr(self, "_probe_started", False):
+            self._probe_started = True
+            if _bounded_int("PROVIDER_PROBE_DAYS", 7, 0, 90):
+                task = asyncio.create_task(self._provider_probe_loop())
+                self._background_tasks.add(task)
+                task.add_done_callback(self._background_tasks.discard)
         if not getattr(self, "_jobs_recovered", False):
             self._jobs_recovered = True
             task = asyncio.create_task(self._recover_pending_jobs())
@@ -335,6 +351,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
             "recent_errors": recent_errors,
             "cobalt": bool(self.cobalt_url),
             "maintenance": MAINTENANCE.active,
+            "provider_probe": _probe_summary(self.database_path.parent),
             "cookies": {key: cookies[key] for key in ("total", "expired", "expiring", "netscape")},
             "cache": {
                 "enabled": cache.get("enabled"),
@@ -463,6 +480,42 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
             except Exception:
                 LOG.exception("Temp cleanup failed")
             await asyncio.sleep(interval_hours * 3600)
+
+    async def _provider_probe_loop(self) -> None:
+        """Re-measure every provider periodically and report routes that died."""
+        from .provider_probe import load_summary, run_probe, write_report
+
+        interval = _bounded_int("PROVIDER_PROBE_DAYS", 7, 1, 90) * 86400
+        directory = self.database_path.parent
+        await asyncio.sleep(600)  # stay out of the way of startup traffic
+        while not self.is_closed():
+            last = load_summary(directory) or {}
+            due_in = (last.get("ran_at") or 0) + interval - time.time()
+            if due_in > 0:
+                await asyncio.sleep(min(due_in, 86400))
+                continue
+            try:
+                results = await run_probe()
+                summary = await asyncio.to_thread(write_report, results, directory)
+                dead = summary.get("dead") or []
+                LOG.info("provider_probe finished providers=%d dead=%s",
+                         len(summary.get("providers") or {}), ",".join(dead) or "-")
+                previous = set(last.get("dead") or [])
+                newly_dead = [name for name in dead if name not in previous]
+                if newly_dead:
+                    try:
+                        owner = await self.fetch_user(self.owner_id)
+                        await owner.send(
+                            "⚠️ Haftalık sağlayıcı testi: hiçbir örnekte çalışmayan rotalar: "
+                            + ", ".join(f"`{name}`" for name in newly_dead)
+                        )
+                    except Exception:
+                        LOG.warning("Provider probe notice could not be sent")
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOG.exception("Provider probe failed")
+                await asyncio.sleep(3600)
 
     async def _backup_loop(self) -> None:
         interval_hours = _bounded_int("BACKUP_INTERVAL_HOURS", 24, 1, 168)

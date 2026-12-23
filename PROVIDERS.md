@@ -12,14 +12,14 @@ Aşağıdaki tablo `media_bot/download.py` (`provider_order()`), `media_bot/yout
 
 | Platform | Aktif rotalar (Cobalt hariç) | Cobalt | Not |
 | --- | --- | --- | --- |
-| **Instagram** | `embed`, `indown`, `fastdl`, `snapsave`, `indownio`, `vette`, `gendownload`, `gallery-dl`, `yt-dlp`, `instaloader`, `you-get` (11) | Evet | Hikâye/öne çıkan bağlantılarında post-only rotalar (`embed`, `instaloader`, `fastdl`, `snapsave`) atlanır |
-| **TikTok** | `direct` (TikWM), `ssstik`, `tnktok`, `snaptik`, `tikdownloader`, `savetik`, `gendownload`, `yt-dlp`, `gallery-dl`, `btch` (10) | Evet | `/photo/` bağlantılarında `yt-dlp` atlanır |
-| **X (Twitter)** | `direct` (Syndication/VxTwitter/FxEmbed/FixupX/ReactTweet), `x2twitter`, `tvd`, `savetwt`, `tweeload`, `gendownload`, `gallery-dl`, `yt-dlp`, `vxtwitter`, `you-get` (10) | Evet | Kart + `media_gallery_view`; `/thread` flood zinciri desteği |
-| **Facebook** | `direct`, `facebed`, `gendownload`, `snapsave`, `getfvid`, `gallery-dl`, `yt-dlp`, `vette` (8) | Evet | `snapsave`, `getfvid`, `vette` yalnızca video bağlantılarında |
+| **Instagram** | `embed`, `indown`, `fastdl`, `snapsave`, `indownio`, `vette`, `gallery-dl`, `yt-dlp`, `instaloader`, `you-get` (10) | Evet | Hikâye/öne çıkan bağlantılarında post-only rotalar (`embed`, `instaloader`, `fastdl`, `snapsave`) atlanır |
+| **TikTok** | `direct` (TikWM), `ssstik`, `tnktok`, `snaptik`, `tikdownloader`, `savetik`, `yt-dlp`, `gallery-dl` (8) | Evet | `/photo/` bağlantılarında `yt-dlp` atlanır |
+| **X (Twitter)** | `direct` (Syndication/VxTwitter/FxEmbed/FixupX/ReactTweet), `vxtwitter`, `tvd`, `x2twitter`, `tweeload`, `gallery-dl`, `yt-dlp`, `you-get` (8) | Evet | Kart + `media_gallery_view`; `/thread` flood zinciri desteği |
+| **Facebook** | `direct`, `gallery-dl`, `facebed`, `yt-dlp`, `getfvid`, `snapsave`, `vette` (7) | Evet | `snapsave`, `getfvid`, `vette` yalnızca video bağlantılarında |
 | **Threads** | `lovethreads`, `threadsdl`, `threadster`, `ctweb`, `threads-page`, `yt-dlp`, `vette` (7) | Hayır | `/share/`, `/t/`, `/s/` kısa linkleri çerez varsa çözümlenir |
 | **Reddit** | `rapidsave`, `redditdownloader`, `vette`, `gallery-dl`, `yt-dlp`, `direct` (6) | Evet | Görsel/galeri linklerinde `yt-dlp` atlanır |
 | **Douyin** | `direct` (SSR), `weibovideo` (`www.weibovideo.com`), `snapdouyin`, `tikdownloader`, `savetik`, `yt-dlp` (6) | Hayır | `direct` anonim `ttwid` çereziyle filigransız `play` akışı alır |
-| **Pinterest** | `savepin`, `direct`, `gallery-dl`, `yt-dlp`, `gendownload` (5) | Evet | Video + görsel pini |
+| **Pinterest** | `savepin`, `direct`, `gallery-dl`, `yt-dlp` (4) | Evet | Video + görsel pini |
 | **Weibo** | `direct` (misafir çerezli), `weibovideo` (`www.weibovideo.com`), `gallery-dl`, `yt-dlp` (4) | Hayır | `direct` 720p ve altı varyantı limit altında seçer |
 | **Streamable** | `direct` (resmî API), `streamabledl`, `yt-dlp` (3) | Evet | Tam boy MP4 tercih edilir |
 | **Vimeo** | `direct` (`player.vimeo.com/.../config`), `yt-dlp`, `gallery-dl` (3) | Evet | Doğrudan MP4 akışı |
@@ -33,6 +33,8 @@ Aşağıdaki tablo `media_bot/download.py` (`provider_order()`), `media_bot/yout
 | **YouTube** | `gendownload`, `convert1s`, `yt-dlp` (EJS+Deno) (+ yerel `cobalt`) | Evet | MP3/360p/720p/1080p seçimi, `/playlist`, `/altyazi` |
 | **Bluesky** | Resmî AppView API (`public.api.bsky.app`) + FFmpeg HLS | Hayır | Ayrı akış; yetişkin etiket denetimi dahili |
 | **Spotify** | Sayfa meta verisi → YouTube eşleşmesi → YouTube yolları (cookie'siz) | Dolaylı | Parça ve bölüm MP3 |
+
+> **Rota dışı bırakılanlar (2026-12-23, canlı ölçüm):** `gendownload` (TikTok/IG/FB/X/Pinterest, 0/7 başarı, hep zaman aşımı), `savetwt` (X, 0/2) ve `btch` (TikTok, 404) varsayılan sıralardan çıkarıldı. Kodları duruyor; YouTube'daki `gendownload` rotası ayrı bir uç nokta olduğu için korunuyor. Bot, sağlayıcı testini `PROVIDER_PROBE_DAYS` (varsayılan 7) günde bir kendiliğinden çalıştırır, sonucu `data/provider_speed.json` dosyasına ve `/healthz` içindeki `provider_probe` alanına yazar. Yeni ölen rotaları da sahibine DM ile bildirir.
 
 ## Aralık 2026 güncellemesi (11 Aralık 2026)
 

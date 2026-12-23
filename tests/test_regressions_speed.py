@@ -1,0 +1,192 @@
+"""Regression tests for bugs that reached production, and X speed paths."""
+
+import ast
+import asyncio
+import inspect
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from media_bot import x_card
+from media_bot.discord_support import InteractionMessage
+from media_bot.links import parse_link
+from media_bot.media_cache import MediaCache
+
+
+class ShortsLinkTests(unittest.TestCase):
+    def test_shorts_flag_survives_watch_normalisation(self):
+        link = parse_link("https://www.youtube.com/shorts/dQw4w9WgXcQ")
+        self.assertIsNotNone(link)
+        self.assertIn("watch?v=", link.url)
+        self.assertTrue(link.is_short)
+
+    def test_regular_video_is_not_short(self):
+        for url in ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ"):
+            with self.subTest(url=url):
+                link = parse_link(url)
+                self.assertIsNotNone(link)
+                self.assertFalse(link.is_short)
+
+
+class InteractionReplyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_none_view_is_not_forwarded(self):
+        interaction = MagicMock()
+        interaction.response.is_done.return_value = True
+        interaction.followup.send = AsyncMock()
+        await InteractionMessage(interaction).reply("metrics", view=None, embed=None, files=[])
+        kwargs = interaction.followup.send.await_args.kwargs
+        self.assertNotIn("view", kwargs)
+        self.assertNotIn("embed", kwargs)
+        self.assertEqual(kwargs["files"], [])
+
+
+class YoutubeSingleflightTests(unittest.IsolatedAsyncioTestCase):
+    def test_youtube_calls_singleflight_with_one_key(self):
+        import media_bot.youtube as youtube
+
+        tree = ast.parse(inspect.getsource(youtube))
+        calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "singleflight_start"
+        ]
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertEqual(len(call.args), 1, "singleflight_start takes a single cache key")
+
+    async def test_singleflight_round_trip(self):
+        cache = MediaCache.__new__(MediaCache)
+        cache._lock = asyncio.Lock()
+        cache._inflight = {}
+        key = "youtube|https://youtu.be/x|0|720"
+        leader, fut = await cache.singleflight_start(key)
+        follower, same = await cache.singleflight_start(key)
+        self.assertTrue(leader)
+        self.assertFalse(follower)
+        self.assertIs(fut, same)
+        await cache.singleflight_finish(key, "cobalt")
+        self.assertEqual(await same, "cobalt")
+
+
+class SyndicationBreakerTests(unittest.TestCase):
+    def setUp(self):
+        x_card._SYNDICATION_STATE.update(failures=0, disabled_until=0.0)
+
+    tearDown = setUp
+
+    def test_repeated_403_disables_then_success_resets(self):
+        for _ in range(x_card.SYNDICATION_MAX_FAILURES - 1):
+            x_card._syndication_result(False, 403)
+            self.assertTrue(x_card.syndication_allowed())
+        x_card._syndication_result(False, 403)
+        self.assertFalse(x_card.syndication_allowed())
+        x_card._syndication_result(True, 200)
+        self.assertTrue(x_card.syndication_allowed())
+
+    def test_server_errors_do_not_count(self):
+        for _ in range(x_card.SYNDICATION_MAX_FAILURES + 2):
+            x_card._syndication_result(False, 503)
+        self.assertTrue(x_card.syndication_allowed())
+
+
+class GatherSoftTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_source_is_dropped_after_first_answer(self):
+        async def fast():
+            return {"text": "a"}
+
+        async def slow():
+            await asyncio.sleep(5)
+            return {"text": "b"}
+
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        results = await x_card._gather_soft([fast(), slow()], 0.05)
+        self.assertLess(loop.time() - started, 1.0)
+        self.assertEqual(results, [{"text": "a"}, None])
+
+    async def test_waits_for_all_when_none_has_text(self):
+        async def empty():
+            return None
+
+        async def late():
+            await asyncio.sleep(0.05)
+            return {"text": "late"}
+
+        self.assertEqual(await x_card._gather_soft([empty(), late()], 0.01), [None, {"text": "late"}])
+
+
+class FetchPostInflightTests(unittest.IsolatedAsyncioTestCase):
+    def tearDown(self):
+        x_card._X_POST_CACHE.clear()
+        x_card._X_POST_INFLIGHT.clear()
+
+    async def test_concurrent_card_and_direct_share_one_fetch(self):
+        calls = []
+        payload = {"text": "Merhaba", "id_str": "777777", "user": {"name": "A"}, "mediaDetails": []}
+
+        class Response:
+            is_success = True
+            status_code = 200
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return payload
+
+        class Client:
+            async def get(self, url, params=None):
+                calls.append(url)
+                await asyncio.sleep(0.02)
+                return Response()
+
+        class Context:
+            async def __aenter__(self):
+                return Client()
+
+            async def __aexit__(self, *_args):
+                return False
+
+        with patch("media_bot.x_card.shared_client", side_effect=lambda **_: Context()):
+            card, direct = await asyncio.gather(
+                x_card.fetch_post("777777"),
+                x_card.fetch_post("777777", enrich_quotes=False),
+            )
+        self.assertIs(card, direct)
+        self.assertLessEqual(len(calls), 3)
+
+
+class StreamRaceTests(unittest.TestCase):
+    def test_stream_race_is_staggered(self):
+        from media_bot import download
+
+        self.assertGreater(download.STREAM_RACE_STAGGER, 0)
+        source = Path(download.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("_race_all_streaming(rest)", source)
+        self.assertNotIn("_race_all_streaming(providers)", source)
+
+
+class ProviderProbeTests(unittest.TestCase):
+    def test_summary_marks_providers_that_never_worked(self):
+        import tempfile
+
+        from media_bot.provider_probe import ProbeResult, load_summary, timeout_for, write_report
+
+        results = [
+            ProbeResult("x", "u1", "vxtwitter", 700, 10, "OK"),
+            ProbeResult("x", "u2", "vxtwitter", 900, 10, "OK"),
+            ProbeResult("x", "u1", "deadone", 8000, 0, "timeout"),
+            ProbeResult("tiktok", "u3", "deadone", 8000, 0, "timeout"),
+            ProbeResult("x", "u1", "onceonly", 8000, 0, "timeout"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = write_report(results, Path(tmp))
+            self.assertEqual(summary["dead"], ["deadone"])  # one miss is not enough
+            self.assertEqual(summary["providers"]["vxtwitter"]["avg_ms"], 800)
+            self.assertEqual(load_summary(Path(tmp))["dead"], ["deadone"])
+            self.assertTrue((Path(tmp) / "provider_speed.txt").is_file())
+        self.assertGreater(timeout_for("weibo"), timeout_for("x"))
+
+
+if __name__ == "__main__":
+    unittest.main()

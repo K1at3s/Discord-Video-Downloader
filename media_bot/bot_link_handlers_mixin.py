@@ -604,11 +604,14 @@ class LinkHandlersMixin:
             if post and post.is_self is True:
                 return ("success" if delivered_any else "failure"), media_files
             await progress.downloading(force=True)
+            media_link = B.parse_link(source_url) or link
+            user_id = getattr(getattr(message, "author", None), "id", None)
+
+            async def _estimate() -> None:
+                await progress.set_estimate(await B.estimate_reddit_media_bytes(media_link))
+            # Progress-only; download_media shares the same estimate request.
+            estimate_task = asyncio.create_task(_estimate())
             try:
-                media_link = B.parse_link(source_url) or link
-                user_id = getattr(getattr(message, "author", None), "id", None)
-                estimate = await B.estimate_reddit_media_bytes(media_link)
-                await progress.set_estimate(estimate)
                 media, winner = await B.download_media(
                     media_link, Path(tmp), B.upload_limit(message, self.upload_bytes), self.cookie_file,
                     self.cobalt_url, self.cobalt_key, self.gallery_rs_path,
@@ -616,6 +619,10 @@ class LinkHandlersMixin:
                 )
             except DownloadError:
                 return ("success" if delivered_any else "failure"), media_files
+            finally:
+                if not estimate_task.done():
+                    estimate_task.cancel()
+                await asyncio.gather(estimate_task, return_exceptions=True)
             media_files.extend(media)
             total = len([batch for batch in attachment_batches(media)])
             for index, batch in enumerate(attachment_batches(media), 1):
@@ -667,21 +674,35 @@ class LinkHandlersMixin:
         with tempfile.TemporaryDirectory(prefix="discord-x-") as tmp:
             folder = Path(tmp)
             limit = B.upload_limit(message, self.upload_bytes)
-            post = await B.fetch_post(link.post_id or "")
-            media_task = None
-            if post is None or B._has_media(post):
-                user_id = getattr(getattr(message, "author", None), "id", None)
+            # Start the media race together with the metadata lookup: the
+            # download no longer waits for the card APIs (several seconds).
+            # The direct route shares the same in-flight fetch_post call.
+            user_id = getattr(getattr(message, "author", None), "id", None)
+            media_task: asyncio.Task | None = asyncio.create_task(B.download_media(
+                link, folder / "media", limit, self.cookie_file,
+                self.cobalt_url, self.cobalt_key, self.gallery_rs_path,
+                user_id=user_id, on_file=progress.on_file,
+            ))
+            estimate_task: asyncio.Task | None = None
+            try:
+                post = await B.fetch_post(link.post_id or "")
+            except BaseException:
+                media_task.cancel()
+                await asyncio.gather(media_task, return_exceptions=True)
+                raise
+            if post is not None and not B._has_media(post):
+                media_task.cancel()
+                await asyncio.gather(media_task, return_exceptions=True)
+                media_task = None
+            else:
                 await progress.downloading(force=True)
                 if post:
-                    estimate = await B.estimate_urls_bytes(
-                        [url for url, _kind in B.x_media_urls(post)]
-                    )
-                    await progress.set_estimate(estimate)
-                media_task = asyncio.create_task(B.download_media(
-                    link, folder / "media", limit, self.cookie_file,
-                    self.cobalt_url, self.cobalt_key, self.gallery_rs_path,
-                    user_id=user_id, on_file=progress.on_file,
-                ))
+                    async def _estimate() -> None:
+                        estimate = await B.estimate_urls_bytes(
+                            [url for url, _kind in B.x_media_urls(post)]
+                        )
+                        await progress.set_estimate(estimate)
+                    estimate_task = asyncio.create_task(_estimate())
             try:
                 card_sent = False
                 if post:
@@ -754,10 +775,11 @@ class LinkHandlersMixin:
                 total_bytes = sum(p.stat().st_size for p in media if p.is_file())
                 return "success", media, None, total_bytes, winner or ""
             finally:
-                if media_task is not None:
-                    if not media_task.done():
-                        media_task.cancel()
-                    await asyncio.gather(media_task, return_exceptions=True)
+                for task in (estimate_task, media_task):
+                    if task is not None:
+                        if not task.done():
+                            task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
 
     async def _send_x_fallback(self, message: discord.Message, link: PostLink,
                                post: dict | None, error: str,

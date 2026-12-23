@@ -24,7 +24,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertFalse(looks_private("zaman aşımı"))
 
     def test_provider_routes(self):
-        expected = {"instagram": 11, "facebook": 8, "reddit": 6, "x": 10, "tiktok": 10}
+        expected = {"instagram": 10, "facebook": 7, "reddit": 6, "x": 8, "tiktok": 8}
         for platform, base_count in expected.items():
             with self.subTest(platform=platform):
                 self.assertEqual(len(provider_order(platform)), base_count)
@@ -32,8 +32,9 @@ class ProviderOrderTests(unittest.TestCase):
                 self.assertEqual(len(provider_order(platform, cobalt_enabled=True, gallery_rs_enabled=True)), base_count + 2)
                 if platform not in {"instagram", "reddit"}:
                     self.assertEqual(provider_order(platform)[0], "direct")
-                if platform in {"instagram", "facebook", "tiktok", "x"}:
-                    self.assertIn("gendownload", provider_order(platform))
+                # Dead routes measured at 0 successes are kept out of the race.
+                for dead in ("gendownload", "savetwt", "btch"):
+                    self.assertNotIn(dead, provider_order(platform))
         self.assertEqual(provider_order("reddit")[:2], ("rapidsave", "redditdownloader"))
         self.assertEqual(provider_order("reddit")[-1], "direct")
 
@@ -57,7 +58,6 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertIn("snaptik", provider_order("tiktok"))
         self.assertIn("x2twitter", provider_order("x"))
         self.assertIn("tvd", provider_order("x"))
-        self.assertIn("savetwt", provider_order("x"))
         self.assertIn("tweeload", provider_order("x"))
         self.assertIn("tikdownloader", provider_order("tiktok"))
         self.assertIn("savetik", provider_order("tiktok"))
