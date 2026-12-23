@@ -244,5 +244,18 @@ class AdultOverrideTests(unittest.TestCase):
                 adult_override.configure(None)
 
 
+class MediaSniffTests(unittest.TestCase):
+    def test_hls_playlist_and_bad_containers_are_rejected(self):
+        from media_bot.direct_providers import _looks_like_media
+
+        mp4 = Path("a.mp4")
+        self.assertFalse(_looks_like_media(mp4, b"#EXTM3U\n#EXT-X-VERSION:3"))
+        self.assertFalse(_looks_like_media(mp4, b"\x00\x00\x00\x18nope0000"))
+        self.assertTrue(_looks_like_media(mp4, b"\x00\x00\x00\x18ftypisom"))
+        self.assertTrue(_looks_like_media(Path("a.webm"), b"\x1aE\xdf\xa3\x01"))
+        self.assertFalse(_looks_like_media(Path("a.webm"), b"#EXTM3U"))
+        self.assertTrue(_looks_like_media(Path("a.jpg"), b"\xff\xd8\xff\xe0"))
+
+
 if __name__ == "__main__":
     unittest.main()

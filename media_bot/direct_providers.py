@@ -118,6 +118,22 @@ def _suffix(url: str, kind: str) -> str:
     return ".mp4" if kind == "video" else ".jpg"
 
 
+def _looks_like_media(path: Path, head: bytes) -> bool:
+    """Reject HLS playlists and other text saved under a media extension.
+
+    Some extractors return an ``.m3u8`` playlist (plain text) that is streamed
+    into an ``.mp4`` file; Discord then shows an empty or broken video.
+    """
+    if head.lstrip().startswith(b"#EXTM3U"):
+        return False
+    suffix = path.suffix.lower()
+    if suffix in {".mp4", ".m4v", ".mov", ".m4a"}:
+        return head[4:8] == b"ftyp" or head[4:8] in {b"moov", b"mdat", b"wide", b"free"}
+    if suffix in {".webm", ".mkv"}:
+        return head[:4] == b"\x1aE\xdf\xa3"
+    return True
+
+
 async def _stream(client: httpx.AsyncClient, url: str, platform: str, output: Path, max_bytes: int) -> bool:
     for _ in range(4):
         if not allowed_media_url(url, platform):
@@ -148,9 +164,11 @@ async def _stream(client: httpx.AsyncClient, url: str, platform: str, output: Pa
                 return False
             size = 0
             first = b""
+            head = b""
             with output.open("wb") as file:
                 async for chunk in response.aiter_bytes(64 * 1024):
                     if not first:
+                        head = chunk[:32]
                         first = chunk[:256].lstrip()
                         sniff = first.lower()
                         if sniff.startswith((b"<!doctype", b"<html", b"<head", b"<body", b"{", b"[")):
@@ -163,7 +181,7 @@ async def _stream(client: httpx.AsyncClient, url: str, platform: str, output: Pa
                         output.unlink(missing_ok=True)
                         return False
                     file.write(chunk)
-            if size:
+            if size and _looks_like_media(output, head):
                 return True
             output.unlink(missing_ok=True)
             return False
