@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
 from pathlib import Path
 
-VIDEO_SLOTS = asyncio.Semaphore(2)
+
+def _ffmpeg_slots() -> int:
+    """Parallel ffmpeg jobs; default 2 keeps CPU/GPU usage as before."""
+    try:
+        return max(1, min(int(os.getenv("FFMPEG_CONCURRENCY", "2") or 2), 8))
+    except ValueError:
+        return 2
+
+
+VIDEO_SLOTS = asyncio.Semaphore(_ffmpeg_slots())
 _UNAVAILABLE_HW_ENCODERS: set[str] = set()
 
 
@@ -56,7 +66,6 @@ async def fit_video(source: Path, target: Path, max_bytes: int, *,
             video_rate = int(max_bytes * 8 * 0.78 / duration) - audio_rate
             if video_rate < 150_000:
                 return False
-            import os
             hw = os.getenv("FFMPEG_HWACCEL", "auto").strip().lower()
             encoders = [("libx264", ["-preset", "veryfast"])]
             if hw in {"auto", "nvenc"} and "h264_nvenc" not in _UNAVAILABLE_HW_ENCODERS:
