@@ -442,8 +442,10 @@ class LinkHandlersMixin:
         preview = B.reddit_embed_preview(link, getattr(message, "embeds", []))
         if preview.has_content:
             return preview
-        for _ in range(3):
-            await asyncio.sleep(0.5)
+        # Discord fills in the embed within about a second; poll faster than
+        # before (4 x 0.25 s instead of 3 x 0.5 s) so a late embed costs less.
+        for _ in range(4):
+            await asyncio.sleep(0.25)
             try:
                 refreshed = await message.channel.fetch_message(message.id)
             except (discord.HTTPException, AttributeError):
