@@ -224,5 +224,25 @@ class VideoFitPassTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(target.stat().st_size, max_bytes)
 
 
+class AdultOverrideTests(unittest.TestCase):
+    def test_approval_is_per_post_and_persists(self):
+        import tempfile
+
+        from media_bot import adult_override
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "adult_overrides.json"
+            adult_override.configure(path)
+            try:
+                self.assertFalse(adult_override.is_approved("1ys2mcy"))
+                adult_override.approve("1ys2mcy", owner_id=42, url="https://reddit.com/x")
+                self.assertTrue(adult_override.is_approved("1ys2mcy"))
+                self.assertFalse(adult_override.is_approved("other1"))
+                adult_override.configure(path)  # reload from disk
+                self.assertTrue(adult_override.is_approved("1ys2mcy"))
+            finally:
+                adult_override.configure(None)
+
+
 if __name__ == "__main__":
     unittest.main()

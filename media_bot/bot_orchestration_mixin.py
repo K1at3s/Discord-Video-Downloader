@@ -52,6 +52,12 @@ class OrchestrationMixin:
                 return
             await self._reply_request_stats(message, argument)
             return
+        if command in {"!sahibionay", "!ownerapprove"}:
+            if message.author.id != owner_id:
+                await self._reply(message, "Bu komut yalnızca bot sahibine açık.")
+                return
+            await self._reply_adult_approve(message, argument)
+            return
         if command in {"!logtemizle", "!logclear"}:
             if message.author.id != owner_id:
                 await self._reply(message, "Bu komut yalnızca bot sahibine açık.")
