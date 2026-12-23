@@ -242,9 +242,12 @@ class LinkHandlersMixin:
                     if not caption and folder.is_dir():
                         caption = B._extract_download_caption(folder)
 
-                    if not caption:
+                    # A clean "no caption" answer is final; only an errored first
+                    # attempt is worth one retry (no fixed sleep before it).
+                    clean_miss = (caption_task.done() and not caption_task.cancelled()
+                                  and caption_task.exception() is None)
+                    if not caption and not clean_miss:
                         try:
-                            await asyncio.sleep(1.5)
                             caption = await B.fetch_caption(link, self.cookie_file)
                         except Exception:
                             caption = None
