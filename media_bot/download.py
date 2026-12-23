@@ -36,6 +36,7 @@ from .threads_links import highlight_post_link
 from .web_providers import download_web
 
 LOG = logging.getLogger(__name__)
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 MEDIA_SUFFIXES = {".mp4", ".mov", ".webm", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp3"}
 PROCESS_TIMEOUT = 90
 # A story/highlight is a single small file. Waiting too long for the first
@@ -484,7 +485,10 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
             if not prev or prev[0] != size:
                 sizes[path] = (size, now)
                 continue
-            if now - prev[1] >= 1.0:
+            # Images are written in one go; a 0.5 s unchanged size is enough.
+            # Video/audio keep 1 s since encoders can pause between writes.
+            settle = 0.5 if path.suffix.lower() in IMAGE_SUFFIXES else 1.0
+            if now - prev[1] >= settle:
                 ready.append((stat.st_mtime, str(path), path))
         ready.sort()
         return [item[2] for item in ready], total_bytes
