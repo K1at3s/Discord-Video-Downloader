@@ -41,6 +41,9 @@ PROCESS_TIMEOUT = 90
 # A story/highlight is a single small file. Waiting too long for the first
 # provider keeps the user's queue locked, so give up quickly and hedge/fallback.
 STORY_FIRST_TIMEOUT = 12
+# Highlight albums can contain many media items and take longer to finish than
+# a single story. Let indown complete its whole gallery before falling back.
+HIGHLIGHT_FIRST_TIMEOUT = 45
 NO_MEDIA_RESULTS = {"no usable media", "no uploadable media"}
 PRIVATE_HINTS = ("login", "private", "authrequired")
 BOT_CHECK_HINTS = (
@@ -349,7 +352,11 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
                 "snapsave", "tweeload", "x2twitter", "tikdownloader", "savetik", "getfvid", "facebed",
                 "savepin", "ctweb", "streamabledl", "weibovideo"}:
         try:
-            count, error = await asyncio.wait_for(download_web(name, link, target, max_bytes, cookie_file), timeout=30)
+            timeout = (40 if name == "indown" and link.platform == "instagram"
+                       and highlight_id(link.url) else 30)
+            count, error = await asyncio.wait_for(
+                download_web(name, link, target, max_bytes, cookie_file), timeout=timeout
+            )
             return (0 if count else 1), error
         except TimeoutError:
             return -1, "zaman aşımı"
@@ -961,7 +968,8 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                             claimed = True
                         # Try quota-free indown.net first.
                         try:
-                            result = await asyncio.wait_for(attempt("indown"), timeout=STORY_FIRST_TIMEOUT)
+                            first_timeout = HIGHLIGHT_FIRST_TIMEOUT if hid else STORY_FIRST_TIMEOUT
+                            result = await asyncio.wait_for(attempt("indown"), timeout=first_timeout)
                         except TimeoutError:
                             result = None
                         if result is None:
@@ -1035,7 +1043,9 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                 # Stories or highlights without cache/quota state: original behavior.
                 first = "indown"
                 try:
-                    result = await asyncio.wait_for(attempt(first), timeout=STORY_FIRST_TIMEOUT)
+                    first_timeout = (HIGHLIGHT_FIRST_TIMEOUT
+                                     if highlight_id(link.url) else STORY_FIRST_TIMEOUT)
+                    result = await asyncio.wait_for(attempt(first), timeout=first_timeout)
                 except TimeoutError:
                     result = None
                 if result is not None:

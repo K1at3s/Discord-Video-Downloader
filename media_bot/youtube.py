@@ -488,7 +488,8 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
                 LOG.info("YouTube %s served from media cache via %s", choice, cached.provider)
                 return usable[0], cached.provider
         if hasattr(MEDIA_CACHE, "singleflight_start"):
-            leader, fut = await MEDIA_CACHE.singleflight_start("youtube", link.url, bool(cookie_file), cache_variant)
+            sf_key = MEDIA_CACHE._key("youtube", link.url, bool(cookie_file), cache_variant)
+            leader, fut = await MEDIA_CACHE.singleflight_start(sf_key)
             if not leader:
                 try:
                     await asyncio.wait_for(asyncio.shield(fut), timeout=160)
@@ -503,7 +504,7 @@ async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes:
                         LOG.info("YouTube %s served from singleflight cache via %s", choice, cached.provider)
                         return usable[0], cached.provider
             else:
-                sf_key = MEDIA_CACHE._key("youtube", link.url, bool(cookie_file), cache_variant)
+                pass
     providers = ["cobalt", "gendownload"] if cobalt_url else ["gendownload"]
     providers += ["convert1s", "yt-dlp"]
     failures = []
