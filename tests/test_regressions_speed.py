@@ -188,5 +188,41 @@ class ProviderProbeTests(unittest.TestCase):
         self.assertGreater(timeout_for("weibo"), timeout_for("x"))
 
 
+class VideoFitPassTests(unittest.IsolatedAsyncioTestCase):
+    async def test_second_pass_scales_bitrate_by_measured_size(self):
+        import json
+        import tempfile
+
+        from media_bot import video_fit
+
+        calls: list[list[str]] = []
+        max_bytes = 1_000_000
+        tmp = Path(tempfile.mkdtemp(prefix="fit-"))
+        source = tmp / "src.mp4"
+        source.write_bytes(b"x" * (max_bytes * 3))
+        target = tmp / "out.mp4"
+
+        async def fake_command(*args, timeout):
+            calls.append(list(args))
+            if args[0] == "ffprobe":
+                return 0, json.dumps({"format": {"duration": "10"}}).encode()
+            # First encode overshoots by ~2x; second encode fits.
+            size = max_bytes * 2 if len(calls) == 2 else max_bytes // 2
+            target.write_bytes(b"y" * size)
+            return 0, b""
+
+        video_fit._UNAVAILABLE_HW_ENCODERS.clear()
+        with patch.object(video_fit, "_command", side_effect=fake_command), \
+             patch.dict("os.environ", {"FFMPEG_HWACCEL": "none"}):
+            ok = await video_fit.fit_video(source, target, max_bytes)
+        self.assertTrue(ok)
+        encodes = [c for c in calls if c[0] == "ffmpeg"]
+        self.assertEqual(len(encodes), 2)  # no extra encoder attempts
+        first = int(encodes[0][encodes[0].index("-b:v") + 1])
+        second = int(encodes[1][encodes[1].index("-b:v") + 1])
+        self.assertLess(second, first * 0.6)  # halved, not the old fixed 0.72
+        self.assertLessEqual(target.stat().st_size, max_bytes)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -63,7 +63,13 @@ async def fit_video(source: Path, target: Path, max_bytes: int, *,
                 encoders.insert(0, ("h264_nvenc", ["-preset", "p4"]))
             if hw == "qsv" and "h264_qsv" not in _UNAVAILABLE_HW_ENCODERS:
                 encoders.insert(0, ("h264_qsv", ["-preset", "veryfast"]))
-            for factor in (1.0, 0.72):
+            # At most two encodes that produced output. The first pass uses the
+            # estimated bitrate; if the result is still too big, the second pass
+            # scales the bitrate by the measured overshoot instead of a fixed guess,
+            # and reuses only the encoder that already worked.
+            factor = 1.0
+            for _pass in range(2):
+                produced_size = 0
                 for encoder, preset in list(encoders):
                     target.unlink(missing_ok=True)
                     code, _ = await _command(
@@ -74,13 +80,23 @@ async def fit_video(source: Path, target: Path, max_bytes: int, *,
                         "-c:a", "aac", "-b:a", str(audio_rate),
                         "-movflags", "+faststart", str(target), timeout=180,
                     )
-                    if code == 0 and target.is_file() and 0 < target.stat().st_size <= max_bytes:
-                        return True
+                    if code == 0 and target.is_file() and target.stat().st_size > 0:
+                        size = target.stat().st_size
+                        if size <= max_bytes:
+                            return True
+                        produced_size = size
+                        encoders = [(encoder, preset)]
+                        break
                     # If hardware encoder failed to run (non-zero exit), remember so we don't probe it again.
                     if code != 0 and encoder != "libx264":
                         _UNAVAILABLE_HW_ENCODERS.add(encoder)
                         encoders = [item for item in encoders if item[0] != encoder]
-                # try smaller bitrate with same encoder order
+                if not produced_size:
+                    break
+                # Bitrate scales roughly linearly with size; aim ~8% under the limit.
+                factor = min(factor * 0.95, factor * (max_bytes * 0.92) / produced_size)
+                if factor * video_rate < 100_000:
+                    break
 
         except (TimeoutError, OSError, ValueError, KeyError, TypeError):
             return False
