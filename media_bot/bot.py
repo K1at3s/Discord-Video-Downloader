@@ -146,6 +146,8 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         self.owner_id = STATS_OWNER_ID
         self.database_path = database_path or Path(__file__).resolve().parent.parent / "data" / "bot.sqlite3"
         BREAKERS.configure(self.database_path.parent / "circuit_breaker.json")
+        from .adult_override import configure as configure_adult_overrides
+        configure_adult_overrides(self.database_path.parent / "adult_overrides.json")
         self.concurrency = concurrency
         self.started_at = time.time()
         self.adult_quota = AdultQuota(self.database_path)

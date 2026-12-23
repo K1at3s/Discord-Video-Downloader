@@ -367,6 +367,17 @@ class AdminCommandsMixin:
         removed = REQUESTS.clear(user_id=getattr(target, "id", None))
         await self._reply(message, f"🧹 {target_name} için {removed} kayıt silindi.")
 
+    async def _reply_adult_approve(self, message: discord.Message, argument: str = "") -> None:
+        from .adult_override import approve
+        from .links import parse_link
+
+        link = parse_link(argument.strip()) if argument.strip() else None
+        if link is None or link.platform != "reddit" or not link.post_id:
+            await self._reply(message, "Kullanım: `!sahibionay <reddit gönderi linki>`")
+            return
+        approve(link.post_id, owner_id=message.author.id, url=link.url)
+        await self._reply(message, f"✅ `{link.post_id}` için yaş kapısı sahip onayıyla geçildi. Linki tekrar gönderin.")
+
     async def _reply_errors(self, message: discord.Message, argument: str = "") -> None:
         hours = 24
         for token in argument.split():

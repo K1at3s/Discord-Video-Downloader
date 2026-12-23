@@ -533,11 +533,17 @@ class LinkHandlersMixin:
                    if not link.post_id else Preview())
         subreddit_prefix = re.match(r"^r/[^ ]+ · ", preview.title or "")
         title_hint = (preview.title or "")[subreddit_prefix.end():] if subreddit_prefix else None
+        from .adult_override import is_approved
+        approved_override = is_approved(link.post_id)
         try:
             post = await asyncio.wait_for(B.fetch_reddit_post(link, title_hint), timeout=6)
         except TimeoutError:
             post = None
         adult = await B.reddit_adult_status(post)
+        if adult is None and approved_override:
+            # Owner approved this exact post after checking it; treat as SFW.
+            LOG.warning("Reddit post %s passed by owner approval (maturity unverified)", link.post_id)
+            adult = False
         if adult is None:
             await self._reply(message, i18n.t("adult_unverified", locale))
             return "failure", []
