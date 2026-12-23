@@ -315,8 +315,14 @@ async def _convert1s(link: PostLink, folder: Path, choice: str, upload_limit: in
                     or not await ensure_public_url(status_url)):
                 return 0, "uygun kalite bulunamadı"
             download_url = ""
-            for _ in range(25):
-                await asyncio.sleep(2)
+            # Poll quickly at first (short jobs finish in a second or two), then
+            # back off to 2.5 s. Same ~50 s overall budget as the old fixed 2 s loop.
+            delay = 0.5
+            waited = 0.0
+            while waited < 50.0:
+                await asyncio.sleep(delay)
+                waited += delay
+                delay = min(delay * 1.5, 2.5)
                 poll = await client.get(status_url, headers=headers)
                 poll.raise_for_status()
                 state = poll.json()
