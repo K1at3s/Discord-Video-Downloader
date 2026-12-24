@@ -105,15 +105,16 @@ class RedditPreviewTests(unittest.IsolatedAsyncioTestCase):
             return post
 
         async def media(_link, folder: Path, *_args, **_kwargs):
+            # Like the real download_media: scans the folder recursively.
             file = folder / "video.mp4"
             file.write_bytes(b"media")
-            return [file], "test"
+            return sorted(p for p in folder.rglob("*") if p.is_file()), "test"
 
         bot = SimpleNamespace(_reply=reply, upload_bytes=1024, cookie_file=None,
                               cobalt_url=None, cobalt_key=None, gallery_rs_path=None)
         with patch("media_bot.bot.fetch_reddit_post", new=full_post), patch("media_bot.bot.download_media", new=media), patch("media_bot.bot.reddit_adult_status", return_value=False):
             await MediaBot._handle_reddit(bot, object(), link)
-        # Card and media share one gallery message instead of separate embeds.
+        # Card and media share one gallery message, and the card is not repeated.
         self.assertEqual(sent, [["reddit_01.png", "video.mp4"]])
 
 
