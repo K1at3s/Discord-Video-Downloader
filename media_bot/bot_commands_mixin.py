@@ -375,7 +375,15 @@ class AdminCommandsMixin:
         if link is None or link.platform != "reddit" or not link.post_id:
             await self._reply(message, "Kullanım: `!sahibionay <reddit gönderi linki>`")
             return
-        approve(link.post_id, owner_id=message.author.id, url=link.url)
+        from .adult_override import OverrideStoreError
+
+        LOG.info("Owner approval requested for reddit post %s by %s", link.post_id, message.author.id)
+        try:
+            approve(link.post_id, owner_id=message.author.id, url=link.url)
+        except (OSError, OverrideStoreError) as exc:
+            LOG.error("Owner approval failed for %s: %s", link.post_id, exc)
+            await self._reply(message, f"⚠️ Onay kaydedilemedi: {exc}")
+            return
         await self._reply(message, f"✅ `{link.post_id}` için yaş kapısı sahip onayıyla geçildi. Linki tekrar gönderin.")
 
     async def _reply_errors(self, message: discord.Message, argument: str = "") -> None:

@@ -41,13 +41,18 @@ def is_approved(post_id: str | None) -> bool:
         return post_id in _load()
 
 
+class OverrideStoreError(RuntimeError):
+    """Raised when an approval cannot be written; nothing is approved silently."""
+
+
 def approve(post_id: str, *, owner_id: int, url: str) -> None:
     with _lock:
+        if _path is None:
+            raise OverrideStoreError("adult override store is not configured")
         data = _load()
         data[post_id] = {"owner_id": owner_id, "url": url, "at": int(time.time())}
-        if _path is not None:
-            _path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = _path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-            tmp.replace(_path)
+        _path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(_path)
     LOG.warning("Adult gate override approved for reddit post %s by owner %s", post_id, owner_id)
