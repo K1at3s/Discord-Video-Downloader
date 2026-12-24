@@ -113,7 +113,8 @@ class RedditPreviewTests(unittest.IsolatedAsyncioTestCase):
                               cobalt_url=None, cobalt_key=None, gallery_rs_path=None)
         with patch("media_bot.bot.fetch_reddit_post", new=full_post), patch("media_bot.bot.download_media", new=media), patch("media_bot.bot.reddit_adult_status", return_value=False):
             await MediaBot._handle_reddit(bot, object(), link)
-        self.assertEqual(sent, [["reddit_01.png"], ["video.mp4"]])
+        # Card and media share one gallery message instead of separate embeds.
+        self.assertEqual(sent, [["reddit_01.png", "video.mp4"]])
 
 
 if __name__ == "__main__":

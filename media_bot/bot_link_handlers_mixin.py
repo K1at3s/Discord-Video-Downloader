@@ -567,7 +567,19 @@ class LinkHandlersMixin:
         locale = i18n.locale_for_message(message)
         source_url = post.url if post else link.url
         media_files: list[Path] = []
+        pending_cards: list[Path] = []
         progress = ProgressReporter(status_message, locale)
+
+        async def send_gallery(files: list[Path]) -> None:
+            total = len(list(attachment_batches(files)))
+            for index, batch in enumerate(attachment_batches(files), 1):
+                await progress.uploading(part=index, total=total, force=True)
+                await self._reply(
+                    message, files=batch,
+                    view=B.media_gallery_view("reddit", batch, None, source_url,
+                                              part=index, show_missing_caption=False),
+                )
+
         with tempfile.TemporaryDirectory(prefix="discord-reddit-") as tmp:
             if not post and not preview.has_content:
                 preview = await self._reddit_message_preview(message, link)
@@ -601,18 +613,16 @@ class LinkHandlersMixin:
                         await asyncio.to_thread(
                             B.CARD_CACHE.put, "reddit", cache_key, cards, variant
                         )
-                for index, batch in enumerate(attachment_batches(cards), 1):
-                    await self._reply(
-                        message, files=batch,
-                        view=B.media_gallery_view("reddit", batch, None, source_url,
-                                                part=index, show_missing_caption=False),
-                    )
+                # Sent later, in the same gallery message as the media (or alone).
+                pending_cards = list(cards)
                 delivered_any = True
             else:
                 await self._reply(message, i18n.t("reddit_no_info", locale),
                                   view=B.source_button(link.url))
                 delivered_any = False
             if post and post.is_self is True:
+                if pending_cards:
+                    await send_gallery(pending_cards)
                 return ("success" if delivered_any else "failure"), media_files
             await progress.downloading(force=True)
             media_link = B.parse_link(source_url) or link
@@ -629,18 +639,18 @@ class LinkHandlersMixin:
                     user_id=user_id, on_file=progress.on_file,
                 )
             except DownloadError:
+                if pending_cards:
+                    await send_gallery(pending_cards)
                 return ("success" if delivered_any else "failure"), media_files
             finally:
                 if not estimate_task.done():
                     estimate_task.cancel()
                 await asyncio.gather(estimate_task, return_exceptions=True)
             media_files.extend(media)
-            total = len([batch for batch in attachment_batches(media)])
-            for index, batch in enumerate(attachment_batches(media), 1):
-                await progress.uploading(part=index, total=total, force=True)
-                await self._reply(message, files=batch,
-                                  view=B.media_gallery_view("reddit", batch, None, source_url,
-                                                          part=index, show_missing_caption=False))
+            combined = [*pending_cards, *media]
+            pending_cards = []
+            if combined:
+                await send_gallery(combined)
                 delivered_any = True
             if media_files:
                 await progress.done(len(media_files))

@@ -157,7 +157,7 @@ def render_reddit_cards(post: RedditPost, folder: Path,
                       font=_font(29, bold=True), fill=WHITE)
         if preview_only:
             draw.text((MARGIN, rule_y + (110 if stats else 65 if date else 23)),
-                      "Önizleme · Tam metin alınamadı", font=_font(25), fill=MUTED)
+                      "Önizleme · Tam metin için Kaynak'a tıkla", font=_font(25), fill=MUTED)
         bottom = min(MAX_HEIGHT, max(480, rule_y + (160 if stats else 125 if preview_only else 85)))
         path = folder / f"reddit_{index:02d}.png"
         canvas.crop((0, 0, WIDTH, bottom)).save(path, format="PNG", optimize=True)
