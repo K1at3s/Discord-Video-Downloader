@@ -257,5 +257,28 @@ class MediaSniffTests(unittest.TestCase):
         self.assertTrue(_looks_like_media(Path("a.jpg"), b"\xff\xd8\xff\xe0"))
 
 
+class OwnerEnvLoadTests(unittest.TestCase):
+    def test_owner_id_is_read_from_dotenv_at_import(self):
+        import os
+        import subprocess
+        import sys
+
+        root = Path(__file__).resolve().parents[1]
+        env = {k: v for k, v in os.environ.items() if k != "STATS_OWNER_ID"}
+        out = subprocess.run(
+            [sys.executable, "-W", "ignore", "-c",
+             "import media_bot.bot as b; print(b.STATS_OWNER_ID)"],
+            cwd=root, env=env, capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr[-500:])
+        expected = "0"
+        dotenv = root / ".env"
+        if dotenv.is_file():
+            for line in dotenv.read_text(encoding="utf-8").splitlines():
+                if line.startswith("STATS_OWNER_ID="):
+                    expected = line.split("=", 1)[1].strip()
+        self.assertEqual(out.stdout.strip().splitlines()[-1], expected)
+
+
 if __name__ == "__main__":
     unittest.main()

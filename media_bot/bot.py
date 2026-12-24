@@ -67,6 +67,13 @@ from .discord_support import (
 LOG = logging.getLogger(__name__)
 
 
+# Load .env before the owner ID is read at import time. The entrypoint only calls
+# load_dotenv() after importing this module, so without this the owner was 0.
+from dotenv import load_dotenv as _load_dotenv  # noqa: E402
+
+_load_dotenv()
+
+
 def _parse_owner_id() -> int:
     raw = os.getenv("STATS_OWNER_ID", "").strip()
     if not raw:
