@@ -323,5 +323,37 @@ class VRedditRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sorted(p.name for p in folder.iterdir()), ["vreddit_720.mp4"])
 
 
+class JobSlotOptionalWaitTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slot_works_without_on_wait(self):
+        from media_bot.job_slots import JobSlots
+
+        slots = JobSlots(asyncio.Semaphore(1))
+        async with slots.slot(7):
+            pass
+
+
+class VRedditSizeFallbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_oversize_muxed_720_falls_back_to_480(self):
+        import tempfile
+
+        from media_bot import web_providers
+
+        folder = Path(tempfile.mkdtemp(prefix="vr2-"))
+
+        async def fake_stream(client, url, platform, output, max_bytes):
+            return "CMAF_AUDIO" in url or "CMAF_720" in url or "CMAF_480" in url
+
+        async def fake_mux(video, audio, output):
+            # 720p muxes to a size over the limit; 480p fits.
+            output.write_bytes(b"x" * (9_000_000 if "video_720" in video.name else 1_000_000))
+            return True
+
+        with patch.object(web_providers, "_stream", side_effect=fake_stream), \
+             patch.object(web_providers, "_mux_video_audio", side_effect=fake_mux):
+            code, error = await web_providers._vreddit_download(object(), "abc123", folder, 8_000_000)
+        self.assertEqual((code, error), (1, ""))
+        self.assertEqual([p.name for p in folder.iterdir()], ["vreddit_480.mp4"])
+
+
 if __name__ == "__main__":
     unittest.main()

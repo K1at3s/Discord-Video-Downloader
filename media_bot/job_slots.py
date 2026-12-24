@@ -19,7 +19,12 @@ class JobSlots:
         return {"active": self._active, "waiting": self._waiting}
 
     @asynccontextmanager
-    async def slot(self, user_id: int, on_wait: Callable[[], Awaitable[None]]) -> AsyncIterator[None]:
+    async def slot(self, user_id: int, on_wait: Callable[[], Awaitable[None]] | None = None) -> AsyncIterator[None]:
+        # on_wait is optional: callers without a status message (recovery, slash
+        # commands) previously crashed with a missing-argument TypeError.
+        async def _noop() -> None:
+            return None
+        notify = on_wait or _noop
         lock, references = self._users.get(user_id, (asyncio.Lock(), 0))
         self._users[user_id] = (lock, references + 1)
         announced = False
@@ -31,13 +36,13 @@ class JobSlots:
                 announced = True
                 self._waiting += 1
                 waiting = True
-                await on_wait()
+                await notify()
             await lock.acquire()
             acquired_user = True
             if self.total.locked() and not announced:
                 self._waiting += 1
                 waiting = True
-                await on_wait()
+                await notify()
             await self.total.acquire()
             acquired_total = True
             if waiting:
