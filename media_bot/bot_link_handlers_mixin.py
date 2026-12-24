@@ -633,8 +633,12 @@ class LinkHandlersMixin:
             # Progress-only; download_media shares the same estimate request.
             estimate_task = asyncio.create_task(_estimate())
             try:
+                # Separate folder: download_media scans recursively, so rendered
+                # cards under tmp/cards would otherwise be sent a second time.
+                media_dir = Path(tmp) / "media"
+                media_dir.mkdir(exist_ok=True)
                 media, winner = await B.download_media(
-                    media_link, Path(tmp), B.upload_limit(message, self.upload_bytes), self.cookie_file,
+                    media_link, media_dir, B.upload_limit(message, self.upload_bytes), self.cookie_file,
                     self.cobalt_url, self.cobalt_key, self.gallery_rs_path,
                     user_id=user_id, on_file=progress.on_file,
                 )
