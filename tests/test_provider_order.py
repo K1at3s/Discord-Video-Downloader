@@ -24,7 +24,7 @@ class ProviderOrderTests(unittest.TestCase):
         self.assertFalse(looks_private("zaman aşımı"))
 
     def test_provider_routes(self):
-        expected = {"instagram": 10, "facebook": 7, "reddit": 6, "x": 8, "tiktok": 8}
+        expected = {"instagram": 10, "facebook": 7, "reddit": 7, "x": 8, "tiktok": 8}
         for platform, base_count in expected.items():
             with self.subTest(platform=platform):
                 self.assertEqual(len(provider_order(platform)), base_count)
@@ -35,7 +35,7 @@ class ProviderOrderTests(unittest.TestCase):
                 # Dead routes measured at 0 successes are kept out of the race.
                 for dead in ("gendownload", "savetwt", "btch"):
                     self.assertNotIn(dead, provider_order(platform))
-        self.assertEqual(provider_order("reddit")[:2], ("rapidsave", "redditdownloader"))
+        self.assertEqual(provider_order("reddit")[:3], ("rapidsave", "vreddit", "redditdownloader"))
         self.assertEqual(provider_order("reddit")[-1], "direct")
 
     def test_reddit_image_hosts_skip_yt_dlp(self):
