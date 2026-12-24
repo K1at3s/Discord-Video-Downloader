@@ -1013,32 +1013,41 @@ async def _vreddit_download(client: httpx.AsyncClient, video_id: str, folder: Pa
 
     The CDN is reachable even when www.reddit.com blocks the server. Try the
     best progressive video first, then fall back to smaller renditions.
+
+    Intermediate files live in a private temp directory. Streaming delivery
+    watches ``folder`` and would otherwise send the audio track on its own
+    before the muxed video exists. Only the finished file is moved in.
     """
-    audio = folder / "vreddit_audio.mp4"
-    try:
-        has_audio = await _stream(client, f"https://v.redd.it/{video_id}/CMAF_AUDIO_128.mp4",
-                                  "reddit", audio, max_bytes)
-    except httpx.HTTPError:
-        has_audio = False
-    for height in (1080, 720, 480, 360):
-        raw = folder / f"vreddit_video_{height}.mp4"
+    import shutil
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="vreddit-") as work_name:
+        work = Path(work_name)
+        audio = work / "audio.mp4"
         try:
-            got = await _stream(client, f"https://v.redd.it/{video_id}/CMAF_{height}.mp4",
-                                "reddit", raw, max_bytes)
+            has_audio = await _stream(client, f"https://v.redd.it/{video_id}/CMAF_AUDIO_128.mp4",
+                                      "reddit", audio, max_bytes)
         except httpx.HTTPError:
-            got = False
-        if not got:
-            continue
-        output = folder / f"vreddit_{height}.mp4"
-        try:
-            ok = await _mux_video_audio(raw, audio if has_audio else None, output)
-        finally:
-            raw.unlink(missing_ok=True)
-        if ok and output.stat().st_size <= max_bytes:
+            has_audio = False
+        for height in (1080, 720, 480, 360):
+            raw = work / f"video_{height}.mp4"
+            try:
+                got = await _stream(client, f"https://v.redd.it/{video_id}/CMAF_{height}.mp4",
+                                    "reddit", raw, max_bytes)
+            except httpx.HTTPError:
+                got = False
+            if not got:
+                continue
+            output = work / f"vreddit_{height}.mp4"
+            try:
+                ok = await _mux_video_audio(raw, audio if has_audio else None, output)
+            finally:
+                raw.unlink(missing_ok=True)
+            if not ok or output.stat().st_size > max_bytes:
+                return 0, "v.redd.it mux failed"
+            shutil.move(str(output), str(folder / output.name))
             return 1, ""
-        output.unlink(missing_ok=True)
-        return 0, "v.redd.it mux failed"
-    return 0, "no v.redd.it rendition"
+        return 0, "no v.redd.it rendition"
 
 
 async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,

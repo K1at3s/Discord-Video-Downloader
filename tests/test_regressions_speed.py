@@ -319,6 +319,8 @@ class VRedditRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("CMAF_AUDIO_128.mp4" in u for u in calls))
         self.assertTrue(any("CMAF_720.mp4" in u for u in calls))
         self.assertTrue((folder / "vreddit_720.mp4").is_file())
+        # Only the finished file is visible to streaming delivery; no audio/raw parts.
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["vreddit_720.mp4"])
 
 
 if __name__ == "__main__":
