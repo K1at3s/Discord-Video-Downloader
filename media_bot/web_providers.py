@@ -1043,11 +1043,13 @@ async def _vreddit_download(client: httpx.AsyncClient, video_id: str, folder: Pa
                 ok = await _mux_video_audio(raw, audio if has_audio else None, output)
             finally:
                 raw.unlink(missing_ok=True)
+            # Too big once audio is added (or mux failed): try the next smaller rendition.
             if not ok or output.stat().st_size > max_bytes:
-                return 0, "v.redd.it mux failed"
+                output.unlink(missing_ok=True)
+                continue
             shutil.move(str(output), str(folder / output.name))
             return 1, ""
-        return 0, "no v.redd.it rendition"
+        return 0, "no v.redd.it rendition within size limit"
 
 
 async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
