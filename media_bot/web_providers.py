@@ -990,6 +990,57 @@ def _snaptik_urls(payload: object) -> list[tuple[str, str]]:
     return []
 
 
+async def _mux_video_audio(video: Path, audio: Path | None, output: Path) -> bool:
+    """Combine a Reddit video-only track with its audio track without re-encoding."""
+    from .video_fit import _command
+
+    command = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(video)]
+    if audio is not None:
+        command += ["-i", str(audio), "-map", "0:v:0", "-map", "1:a:0"]
+    else:
+        command += ["-map", "0:v:0"]
+    command += ["-c", "copy", "-movflags", "+faststart", str(output)]
+    try:
+        code, _ = await _command(*command, timeout=120)
+    except (TimeoutError, OSError):
+        return False
+    return code == 0 and output.is_file() and output.stat().st_size > 0
+
+
+async def _vreddit_download(client: httpx.AsyncClient, video_id: str, folder: Path,
+                            max_bytes: int) -> tuple[int, str]:
+    """Fetch Reddit's own v.redd.it CDN files directly (no Reddit API call).
+
+    The CDN is reachable even when www.reddit.com blocks the server. Try the
+    best progressive video first, then fall back to smaller renditions.
+    """
+    audio = folder / "vreddit_audio.mp4"
+    try:
+        has_audio = await _stream(client, f"https://v.redd.it/{video_id}/CMAF_AUDIO_128.mp4",
+                                  "reddit", audio, max_bytes)
+    except httpx.HTTPError:
+        has_audio = False
+    for height in (1080, 720, 480, 360):
+        raw = folder / f"vreddit_video_{height}.mp4"
+        try:
+            got = await _stream(client, f"https://v.redd.it/{video_id}/CMAF_{height}.mp4",
+                                "reddit", raw, max_bytes)
+        except httpx.HTTPError:
+            got = False
+        if not got:
+            continue
+        output = folder / f"vreddit_{height}.mp4"
+        try:
+            ok = await _mux_video_audio(raw, audio if has_audio else None, output)
+        finally:
+            raw.unlink(missing_ok=True)
+        if ok and output.stat().st_size <= max_bytes:
+            return 1, ""
+        output.unlink(missing_ok=True)
+        return 0, "v.redd.it mux failed"
+    return 0, "no v.redd.it rendition"
+
+
 async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                        cookie_file: Path | None = None) -> tuple[int, str]:
     """Extract then stream a complete set; a partial set never wins the race."""
@@ -1105,6 +1156,16 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 video = _rapidsave_url(response.text)
                 urls = [(video, "video")] if video else []
                 source = "rapidsave"
+            elif name == "vreddit" and link.platform == "reddit":
+                # The post page is blocked, but RapidSave's answer names the
+                # v.redd.it video id, and that CDN is reachable directly.
+                response = await client.get("https://rapidsave.com/info", params={"url": link.url},
+                                            headers={"Referer": "https://rapidsave.com/"})
+                response.raise_for_status()
+                match = re.search(r"v\.redd\.it/([A-Za-z0-9]{6,40})/", response.text)
+                if not match:
+                    return 0, "no v.redd.it video id"
+                return await _vreddit_download(client, match.group(1), folder, max_bytes)
             elif name == "vette" and link.platform in {"instagram", "tiktok", "facebook", "reddit", "threads"}:
                 if link.platform == "facebook" and not any(segment in urlsplit(link.url).path
                     for segment in ("/videos/", "/watch/", "/reel/")):

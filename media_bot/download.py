@@ -264,7 +264,7 @@ def provider_order(platform: str, cobalt_enabled: bool = False, gallery_rs_enabl
     else:
         # Reddit's anonymous .json endpoint frequently returns 403; try the
         # video services first and leave JSON as a last-resort legacy route.
-        providers = ("rapidsave", "redditdownloader", "vette", "gallery-dl", "yt-dlp", "direct")
+        providers = ("rapidsave", "vreddit", "redditdownloader", "vette", "gallery-dl", "yt-dlp", "direct")
     cobalt_platforms = {
         "instagram", "facebook", "reddit", "x", "tiktok", "streamable",
         "pinterest", "vimeo", "twitch", "soundcloud", "tumblr", "snapchat", "loom", "vk", "bilibili",
@@ -350,7 +350,7 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
             return (0 if count else 1), error
         except TimeoutError:
             return -1, "zaman aşımı"
-    if name in {"indown", "tiktokio", "rapidsave", "btch", "vette", "embed", "threads-page", "threadsdl",
+    if name in {"indown", "tiktokio", "rapidsave", "vreddit", "btch", "vette", "embed", "threads-page", "threadsdl",
                 "ssstik", "tnktok", "snaptik", "fastdl", "threadster", "lovethreads", "tvd", "savetwt",
                 "snapsave", "tweeload", "x2twitter", "tikdownloader", "savetik", "getfvid", "facebed",
                 "savepin", "ctweb", "streamabledl", "weibovideo"}:

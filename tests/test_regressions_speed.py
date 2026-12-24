@@ -280,5 +280,46 @@ class OwnerEnvLoadTests(unittest.TestCase):
         self.assertEqual(out.stdout.strip().splitlines()[-1], expected)
 
 
+class VRedditRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_vreddit_muxes_best_available_rendition_with_audio(self):
+        import tempfile
+
+        from media_bot import web_providers
+        from media_bot.links import PostLink
+
+        folder = Path(tempfile.mkdtemp(prefix="vr-"))
+        calls: list[str] = []
+
+        async def fake_stream(client, url, platform, output, max_bytes):
+            calls.append(url)
+            if "CMAF_720" in url or "CMAF_AUDIO" in url:
+                output.write_bytes(b"\x00\x00\x00\x08ftyp" + b"x" * 16)
+                return True
+            return False  # 1080 is missing
+
+        class Resp:
+            text = '<a href="https://v.redd.it/5rqch3947d9i1/CMAF_720.mp4?source=fallback">x</a>'
+
+            def raise_for_status(self):
+                pass
+
+        class Client:
+            async def get(self, *_a, **_k):
+                return Resp()
+
+        async def fake_mux(video, audio, output):
+            output.write_bytes(b"muxed")
+            return audio is not None
+
+        link = PostLink("reddit", "https://www.reddit.com/r/x/comments/1ys2mcy/t/", "1ys2mcy")
+        with patch.object(web_providers, "_stream", side_effect=fake_stream), \
+             patch.object(web_providers, "_mux_video_audio", side_effect=fake_mux):
+            code, error = await web_providers.download_web("vreddit", link, folder, 10_000_000)
+        self.assertEqual((code, error), (1, ""))
+        self.assertTrue(any("CMAF_AUDIO_128.mp4" in u for u in calls))
+        self.assertTrue(any("CMAF_720.mp4" in u for u in calls))
+        self.assertTrue((folder / "vreddit_720.mp4").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

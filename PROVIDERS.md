@@ -17,7 +17,7 @@ Aşağıdaki tablo `media_bot/download.py` (`provider_order()`), `media_bot/yout
 | **X (Twitter)** | `direct` (Syndication/VxTwitter/FxEmbed/FixupX/ReactTweet), `vxtwitter`, `tvd`, `x2twitter`, `tweeload`, `gallery-dl`, `yt-dlp`, `you-get` (8) | Evet | Kart + `media_gallery_view`; `/thread` flood zinciri desteği |
 | **Facebook** | `direct`, `gallery-dl`, `facebed`, `yt-dlp`, `getfvid`, `snapsave`, `vette` (7) | Evet | `snapsave`, `getfvid`, `vette` yalnızca video bağlantılarında |
 | **Threads** | `lovethreads`, `threadsdl`, `threadster`, `ctweb`, `threads-page`, `yt-dlp`, `vette` (7) | Hayır | `/share/`, `/t/`, `/s/` kısa linkleri çerez varsa çözümlenir |
-| **Reddit** | `rapidsave`, `redditdownloader`, `vette`, `gallery-dl`, `yt-dlp`, `direct` (6) | Evet | Görsel/galeri linklerinde `yt-dlp` atlanır |
+| **Reddit** | `rapidsave`, `vreddit`, `redditdownloader`, `vette`, `gallery-dl`, `yt-dlp`, `direct` (7) | Evet | Görsel/galeri linklerinde `yt-dlp` atlanır |
 | **Douyin** | `direct` (SSR), `weibovideo` (`www.weibovideo.com`), `snapdouyin`, `tikdownloader`, `savetik`, `yt-dlp` (6) | Hayır | `direct` anonim `ttwid` çereziyle filigransız `play` akışı alır |
 | **Pinterest** | `savepin`, `direct`, `gallery-dl`, `yt-dlp` (4) | Evet | Video + görsel pini |
 | **Weibo** | `direct` (misafir çerezli), `weibovideo` (`www.weibovideo.com`), `gallery-dl`, `yt-dlp` (4) | Hayır | `direct` 720p ve altı varyantı limit altında seçer |
@@ -55,7 +55,7 @@ Bu turda tüm platformların sağlayıcıları yeniden tarandı; canlı yoklamal
 | Facebook | Doğrudan sayfa çıkarımı, Cobalt, GenDownload, gallery-dl, yt-dlp, vette | Rotalar değişmedi; Cobalt upstream'de facebook servisi sürüyor |
 | X | Syndication/VxTwitter/FxEmbed/FixupX kart+medya, Cobalt, GenDownload, gallery-dl, yt-dlp, you-get | VxTwitter bugün 200; FxEmbed bugün 403 (atlanıyor) |
 | Threads | threadsdl, threads-page, yt-dlp (threads eklentisi), vette | threadsdl formu bugün 200 + token; gallery-dl/Cobalt Threads desteklemiyor |
-| Reddit | RapidSave, vette, gallery-dl, yt-dlp, doğrudan JSON (son çare) | RapidSave bugün 200; anonim JSON güvenilir değil (bkz. API geçiş takvimi) |
+| Reddit | RapidSave, `vreddit` (v.redd.it CDN, ffmpeg ile ses birleştirme), vette, gallery-dl, yt-dlp, doğrudan JSON (son çare) | RapidSave bugün 200; anonim JSON güvenilir değil (bkz. API geçiş takvimi) |
 | Douyin | yt-dlp, doğrudan Open Graph | İnce platform; Docker/çerezli adaylar yukarıda değerlendirildi |
 | Weibo | gallery-dl, yt-dlp | İki aracın da destek listesinde; alternatif aday f2 çerez istiyor |
 | Streamable | Resmî API doğrudan, streamabledl.com, Cobalt, yt-dlp | Resmî API bugün 200; streamabledl canlı tam MP4 (82,6 MB) verdi |
