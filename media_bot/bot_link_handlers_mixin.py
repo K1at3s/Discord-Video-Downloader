@@ -167,6 +167,7 @@ class LinkHandlersMixin:
             chunks: list[str] = []
             first_media_message: discord.Message | None = None
             first_media_batch: list[Path] = []
+            first_media_audio_button = False
             caption_included = False
             caption_patch_task: asyncio.Task | None = None
 
@@ -215,6 +216,18 @@ class LinkHandlersMixin:
                     caption_pending = False
                 chunks = B.display_chunks(caption)
 
+            def first_media_card_kwargs() -> dict[str, object]:
+                # Same owner/bot/audio options the first card was built with, so a
+                # caption patch does not bring back the audio file tile.
+                if not first_media_audio_button:
+                    return {}
+                return {
+                    "owner_id": getattr(getattr(message, "author", None), "id", None),
+                    "bot_owner_id": getattr(self, "owner_id", None),
+                    "bot": self,
+                    "audio_as_button": True,
+                }
+
             def _track_caption_patch_task(task: asyncio.Task) -> None:
                 try:
                     task.result()
@@ -258,7 +271,7 @@ class LinkHandlersMixin:
                         try:
                             await first_media_message.edit(view=B.media_gallery_view(
                                 link.platform, first_media_batch, None, link.url, part=1,
-                                show_missing_caption=True,
+                                show_missing_caption=True, **first_media_card_kwargs(),
                             ))
                             LOG.info("Caption remained unavailable for %s; updated first message", link.platform)
                         except discord.HTTPException as exc:
@@ -267,7 +280,7 @@ class LinkHandlersMixin:
                     try:
                         await first_media_message.edit(view=B.media_gallery_view(
                             link.platform, first_media_batch, chunks[0], link.url, part=1,
-                            show_missing_caption=False,
+                            show_missing_caption=False, **first_media_card_kwargs(),
                         ))
                         caption_included = True
                         LOG.info("Caption patched into first message for %s", link.platform)
@@ -300,6 +313,7 @@ class LinkHandlersMixin:
 
             async def send_paths(paths: list[Path]) -> None:
                 nonlocal batches_sent, first_media_message, first_media_batch, caption_included
+                nonlocal first_media_audio_button
                 batch = [p for p in paths if p not in uploaded and p.is_file()]
                 if not batch:
                     return
@@ -319,6 +333,8 @@ class LinkHandlersMixin:
                 if getattr(link, "spoiler", False):
                     view_kwargs["spoiler"] = True
                 author_id = getattr(getattr(message, "author", None), "id", None)
+                # Audio is shown as an MP3 button; the file itself is only sent when pressed.
+                audio_button = getattr(self, "job_slots", None) is not None and author_id is not None
                 view = B.media_gallery_view(
                     link.platform, batch,
                     chunks[0] if is_first and caption_resolved and chunks else None,
@@ -327,15 +343,18 @@ class LinkHandlersMixin:
                     owner_id=author_id,
                     bot_owner_id=getattr(self, "owner_id", None),
                     bot=self if getattr(self, "job_slots", None) is not None else None,
+                    audio_as_button=audio_button,
                     **view_kwargs,
                 )
-                sent = await self._reply(message, files=batch, view=view, **view_kwargs)
+                upload = [p for p in batch if not (audio_button and p.suffix.lower() == ".mp3")]
+                sent = await self._reply(message, files=upload or None, view=view, **view_kwargs)
                 for p in batch:
                     uploaded.add(p)
                 sent_files.extend(batch)
                 if is_first:
                     first_media_message = sent
                     first_media_batch = [Path(p.name) for p in batch]
+                    first_media_audio_button = audio_button
                     caption_included = bool(caption_resolved and caption)
                     if not caption_included:
                         schedule_caption_patch()
@@ -410,7 +429,7 @@ class LinkHandlersMixin:
                         try:
                             await first_media_message.edit(view=B.media_gallery_view(
                                 link.platform, first_media_batch, chunks[0], link.url, part=1,
-                                show_missing_caption=False,
+                                show_missing_caption=False, **first_media_card_kwargs(),
                             ))
                             caption_included = True
                             for index, text_chunk in enumerate(chunks[1:], batches_sent + 1):
