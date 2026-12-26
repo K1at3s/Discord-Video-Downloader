@@ -113,11 +113,13 @@ class _DeleteMediaButton(discord.ui.Button):
 
 
 class _ExtractMp3Button(discord.ui.Button):
-    def __init__(self, *, bot, source_url: str, owner_id: int | None = None) -> None:
-        super().__init__(label="MP3", emoji="🎵", style=discord.ButtonStyle.secondary)
+    def __init__(self, *, bot, source_url: str, owner_id: int | None = None,
+                 label: str = "MP3", audio_name: str | None = None) -> None:
+        super().__init__(label=label, emoji="🎵", style=discord.ButtonStyle.secondary)
         self.bot = bot
         self.source_url = source_url
         self.owner_id = owner_id
+        self.audio_name = audio_name
         self._busy = False
 
     async def callback(self, interaction: discord.Interaction) -> None:
@@ -160,8 +162,10 @@ class _ExtractMp3Button(discord.ui.Button):
                         if not candidates:
                             await interaction.followup.send("Ses çıkarılabilecek video bulunamadı.", ephemeral=True)
                             return
+                        # Prefer the exact audio file the card was showing (same name).
+                        preferred = [p for p in candidates if p.name == self.audio_name] if self.audio_name else []
                         audio_path = folder / f"{link.platform}_audio.mp3"
-                        if not await extract_audio_mp3(candidates[0], audio_path, limit_bytes):
+                        if not await extract_audio_mp3((preferred or candidates)[0], audio_path, limit_bytes):
                             await interaction.followup.send("MP3 çıkarılamadı veya boyut sınırını aşıyor.", ephemeral=True)
                             return
                     with audio_path.open("rb") as fh:
@@ -184,7 +188,7 @@ def media_gallery_view(platform: str, files: list[Path], caption: str | None,
                        spoiler: bool = False,
                        owner_id: int | None = None,
                        bot_owner_id: int | None = None,
-                       bot=None) -> discord.ui.LayoutView:
+                       bot=None, audio_as_button: bool = False) -> discord.ui.LayoutView:
     label = {"instagram": "Instagram", "facebook": "Facebook", "reddit": "Reddit",
              "tiktok": "TikTok", "youtube": "YouTube", "x": "X", "threads": "Threads",
              "douyin": "Douyin", "weibo": "Weibo", "streamable": "Streamable",
@@ -243,8 +247,12 @@ def media_gallery_view(platform: str, files: list[Path], caption: str | None,
                 spoiler=spoiler,
             ) for index, path in enumerate(visual)
         )))
-    for path in audio:
-        children.append(discord.ui.File(f"attachment://{path.name}", spoiler=spoiler))
+    # Audio can be shown as an MP3 button instead of a file tile; the button
+    # sends the mp3 into the chat when pressed (see _ExtractMp3Button).
+    audio_buttons = audio_as_button and bool(audio) and bot is not None and owner_id is not None
+    if not audio_buttons:
+        for path in audio:
+            children.append(discord.ui.File(f"attachment://{path.name}", spoiler=spoiler))
     story_meta = _instagram_story_meta(source_url) if platform == "instagram" else None
     if caption:
         children.append(discord.ui.Separator())
@@ -259,6 +267,12 @@ def media_gallery_view(platform: str, files: list[Path], caption: str | None,
     if owner_id is not None:
         if bot is not None and has_video and part == 1:
             extra_buttons.append(_ExtractMp3Button(bot=bot, source_url=source_url, owner_id=owner_id))
+        if audio_buttons:
+            # One MP3 button per audio file, capped so the row stays within Discord's 5-button limit.
+            for index, path in enumerate(audio[:3], 1):
+                label = "MP3" if len(audio) == 1 else f"MP3 {index}"
+                extra_buttons.append(_ExtractMp3Button(bot=bot, source_url=source_url, owner_id=owner_id,
+                                                       label=label, audio_name=path.name))
         extra_buttons.append(_DeleteMediaButton(owner_id=owner_id, bot_owner_id=bot_owner_id))
     if story_meta:
         children.append(discord.ui.Section(discord.ui.TextDisplay("-# " + story_meta), accessory=source))
