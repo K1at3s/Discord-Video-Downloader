@@ -324,3 +324,9 @@ Token, çerez dosyası, SQLite veritabanı ve indirilen medya dosyalarını repo
 - **Yerel durum paneli:** `HEALTH_PORT` açıkken `http://127.0.0.1:<port>/dashboard`.
 - **Güncelleme kontrolü:** `.\.venv\Scripts\python.exe scripts\check_updates.py` (`--upgrade` ile günceller; `CHECK_UPDATES=1` ise `start-bot.ps1` açılışta kontrol eder).
 - **Günlük canlı duman testi (Windows):** `powershell -File scripts\register-smoke-task.ps1` (`-Unregister` ile kaldırılır).
+
+<p align="center">
+  <a href="https://buymeacoffee.com/haki27">
+    <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="50">
+  </a>
+</p>
