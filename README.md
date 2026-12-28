@@ -261,15 +261,15 @@ Komut satırından:
 
 Testler, üçüncü taraf web servislerinin her zaman çalışacağını garanti etmez; canlı testi herkese açık bir bağlantıyla ayrıca yapın.
 
-## CI ve benchmark
+## Yerel kontroller ve benchmark
 
-Her `push` / `pull_request` aşamasında [`.github/workflows/ci.yml`](.github/workflows/ci.yml) şu adımları çalıştırır:
+Testler ve denetimler yerelde çalıştırılır:
 
 - `ruff check` — kod kalitesi ve kullanılmayan içe aktarma denetimi (`pyproject.toml` ile yapılandırılmış)
 - `coverage run -m unittest discover -s tests -q` — tüm testler ve kapsam raporu; eşik `%60` (`pyproject.toml`)
-- `pip-audit -r requirements.txt` — bilinen güvenlik açığı denetimi (ayrı `security` işi)
+- `pip-audit -r requirements.txt` — bilinen güvenlik açığı denetimi
 
-[`codeql.yml`](.github/workflows/codeql.yml) Python için statik güvenlik analizini push/PR ve haftalık zamanlamayla çalıştırır. [`dependency-review.yml`](.github/workflows/dependency-review.yml) PR'larda yüksek önem dereceli yeni bağımlılık risklerini reddeder. İş akışı testleri `windows-latest` ve `ubuntu-latest` üzerinde Python 3.12 ile çalıştırır. Dependabot [`.github/dependabot.yml`](.github/dependabot.yml) ile Python bağımlılıkları ve GitHub Actions sürümlerini haftalık olarak gruplanmış PR'larla günceller.
+Dependabot [`.github/dependabot.yml`](.github/dependabot.yml) ile Python bağımlılıklarını haftalık olarak gruplanmış PR'larla günceller.
 
 ### Yerel kontroller
 
@@ -279,7 +279,7 @@ Geliştirme araçlarını kurmak için:
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 ```
 
-Commit öncesi aynı denetimleri elle çalıştırabilirsiniz:
+Commit öncesi denetimleri çalıştırın:
 
 ```powershell
 .\.venv\Scripts\ruff.exe check media_bot tests scripts
