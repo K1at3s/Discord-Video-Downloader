@@ -1,7 +1,8 @@
-"""Full public Reddit post text from public archives."""
+"""Full public Reddit post text from public archives, then fallbacks."""
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -16,6 +17,7 @@ from .race import first_success
 ARCTIC = "https://arctic-shift.photon-reddit.com"
 PULLPUSH = "https://api.pullpush.io/reddit/search/submission/"
 TIMEOUT = httpx.Timeout(8, connect=4)
+ARCHIVE_SECONDS = 6
 USER_AGENT = "DiscordMediaBot/1.0 (public Reddit post text)"
 
 
@@ -83,6 +85,10 @@ async def fetch_reddit_post(link: PostLink, title_hint: str | None = None) -> Re
     subreddit = _subreddit(link)
     if not subreddit:
         return None
+    from .reddit_fallback import cached_post, fetch_fallback
+    cached = await cached_post(link, subreddit)
+    if cached:
+        return cached
     headers = {"User-Agent": USER_AGENT}
     async with shared_client(timeout=TIMEOUT, follow_redirects=False,
                                  trust_env=False, headers=headers) as client:
@@ -128,4 +134,11 @@ async def fetch_reddit_post(link: PostLink, title_hint: str | None = None) -> Re
                 return None
             return None
 
-        return await first_success(("arctic", "pullpush"), archive, stagger=0, parallel=2)
+        try:
+            post = await asyncio.wait_for(
+                first_success(("arctic", "pullpush"), archive, stagger=0, parallel=2), ARCHIVE_SECONDS)
+        except TimeoutError:
+            post = None
+    if post:
+        return post
+    return await fetch_fallback(link, subreddit)

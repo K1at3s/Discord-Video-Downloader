@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -62,6 +64,80 @@ class RedditArchiveFallbackTests(unittest.IsolatedAsyncioTestCase):
         with patch("media_bot.reddit_post.shared_client", side_effect=client_factory):
             post = await fetch_reddit_post(link, "DeepSeek V4.1 Flash")
         self.assertEqual(post.body, "Complete archived body")
+
+
+class RedditFallbackTests(unittest.IsolatedAsyncioTestCase):
+    link = parse_link("https://www.reddit.com/r/hackios/comments/1ys2mcy/post/")
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.seen = []
+        self.adult = False
+        self.heading = "Posted in r/hackios by u/someone<br>Post title"
+        self.microlink = httpx.Response(200, json={"status": "success", "data": {
+            "body": "<p>First &amp; second</p>\n\n<p>Issues:<br>\n- one<br>\n- two</p>"}})
+        client_type = httpx.AsyncClient
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            self.seen.append(request.url.host)
+            if request.url.host == "embedez.com":
+                return httpx.Response(200, json={"success": True, "data": {"preview": {
+                    "title": self.heading, "adult": self.adult}}})
+            if request.url.host == "api.microlink.io":
+                return self.microlink
+            return httpx.Response(503)
+
+        def client_factory(**kwargs):
+            return client_type(transport=httpx.MockTransport(respond), **kwargs)
+
+        self.ytdlp = OSError("blocked")
+        for patcher in (
+            patch("media_bot.reddit_post.shared_client", side_effect=client_factory),
+            patch("media_bot.reddit_fallback.shared_client", side_effect=client_factory),
+            patch("media_bot.reddit_fallback._cache_path", Path(folder.name) / "bot.sqlite3"),
+            patch("media_bot.reddit_fallback._ytdlp_info", side_effect=lambda url: self._ytdlp()),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _ytdlp(self):
+        if isinstance(self.ytdlp, Exception):
+            raise self.ytdlp
+        return self.ytdlp
+
+    async def test_ytdlp_text_and_maturity_skip_the_other_services(self):
+        self.ytdlp = {"channel_id": "hackios", "alt_title": "Full title", "description": "Own text",
+                      "age_limit": 18, "uploader": "someone"}
+        post = await fetch_reddit_post(self.link)
+        self.assertEqual((post.title, post.body, post.over_18), ("Full title", "Own text", True))
+        self.assertNotIn("api.microlink.io", self.seen)
+
+    async def test_microlink_text_is_stored_and_not_requested_twice(self):
+        post = await fetch_reddit_post(self.link)
+        self.assertEqual(post.body, "First & second\n\nIssues:\n- one\n- two")
+        self.assertEqual((post.title, post.author, post.over_18), ("Post title", "someone", False))
+        self.seen.clear()
+        self.assertEqual(await fetch_reddit_post(self.link), post)
+        self.assertEqual(self.seen, [])
+
+    async def test_linked_heading_form_is_read_too(self):
+        self.heading = ('Posted in <a href="https://reddit.com/r/hackios">r/hackios</a> by '
+                        '<a href="https://reddit.com/user/some-one">u/some-one</a><br>A &amp; B')
+        post = await fetch_reddit_post(self.link)
+        self.assertEqual((post.title, post.author), ("A & B", "some-one"))
+
+    async def test_used_up_quota_keeps_title_and_is_retried(self):
+        self.microlink = httpx.Response(429)
+        post = await fetch_reddit_post(self.link)
+        self.assertEqual((post.title, post.body), ("Post title", ""))
+        await fetch_reddit_post(self.link)
+        self.assertEqual(self.seen.count("api.microlink.io"), 2)
+
+    async def test_unknown_maturity_returns_nothing_and_spends_no_quota(self):
+        self.adult = None
+        self.assertIsNone(await fetch_reddit_post(self.link))
+        self.assertNotIn("api.microlink.io", self.seen)
 
 
 if __name__ == "__main__":

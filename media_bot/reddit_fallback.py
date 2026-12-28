@@ -1,0 +1,222 @@
+"""Reddit post text for posts the public archives do not have.
+
+yt-dlp is asked first; it works wherever Reddit does not block the connection.
+Otherwise EmbedEZ supplies the title and maturity flag and Microlink the text.
+Both are keyless. Microlink allows very few free requests a day, so results are
+kept in the bot database.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import sqlite3
+import time
+from contextlib import closing
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
+from html import unescape
+from html.parser import HTMLParser
+from pathlib import Path
+
+import httpx
+import yt_dlp
+
+from .http import shared_client
+from .links import PostLink
+from .reddit_post import USER_AGENT, RedditPost
+from .sqlite_util import open_db
+
+LOG = logging.getLogger(__name__)
+
+EMBEDEZ = "https://embedez.com/api/v1/providers/combined"
+MICROLINK = "https://api.microlink.io/"
+YTDLP_SECONDS = 8
+EMBEDEZ_SECONDS = 6
+MICROLINK_SECONDS = 15
+TEXT_TTL = 30 * 86400
+# A post without text may only mean the page was not readable this time.
+EMPTY_TTL = 86400
+
+_cache_path: Path | None = None
+
+
+def configure_post_cache(path: Path) -> None:
+    global _cache_path
+    _cache_path = Path(path)
+
+
+def _connect() -> sqlite3.Connection:
+    db = open_db(_cache_path)
+    db.execute("CREATE TABLE IF NOT EXISTS reddit_text "
+               "(post_id TEXT PRIMARY KEY, payload TEXT NOT NULL, expires REAL NOT NULL)")
+    return db
+
+
+def _load(post_id: str, subreddit: str) -> RedditPost | None:
+    if _cache_path is None:
+        return None
+    try:
+        with closing(_connect()) as db:
+            row = db.execute("SELECT payload FROM reddit_text WHERE post_id=? AND expires>?",
+                             (post_id, time.time())).fetchone()
+        if not row:
+            return None
+        data = json.loads(row[0])
+        published = data.pop("published", None)
+        post = RedditPost(**data, published=datetime.fromisoformat(published) if published else None)
+    except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
+        LOG.debug("Reddit text cache read failed: %s", exc)
+        return None
+    return post if post.subreddit.casefold() == subreddit.casefold() else None
+
+
+def _store(post_id: str, post: RedditPost) -> None:
+    if _cache_path is None:
+        return
+    data = asdict(post)
+    data["published"] = post.published.isoformat() if post.published else None
+    expires = time.time() + (TEXT_TTL if post.body else EMPTY_TTL)
+    try:
+        with closing(_connect()) as db, db:
+            db.execute("INSERT OR REPLACE INTO reddit_text VALUES (?, ?, ?)",
+                       (post_id, json.dumps(data), expires))
+    except (sqlite3.Error, OSError) as exc:
+        LOG.debug("Reddit text cache write failed: %s", exc)
+
+
+class _Silent:
+    def debug(self, message: str) -> None:
+        pass
+
+    warning = error = debug
+
+
+def _ytdlp_info(url: str) -> dict:
+    options = {"quiet": True, "no_warnings": True, "logger": _Silent(), "socket_timeout": 5,
+               "extractor_retries": 0, "ignore_no_formats_error": True}
+    with yt_dlp.YoutubeDL(options) as ydl:
+        # process=False: only the post's own fields, never the linked media.
+        return ydl.extract_info(url, download=False, process=False)
+
+
+def _count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+async def _from_ytdlp(subreddit: str, post_id: str, url: str) -> RedditPost | None:
+    try:
+        info = await asyncio.wait_for(asyncio.to_thread(_ytdlp_info, url), YTDLP_SECONDS)
+    except Exception as exc:  # yt-dlp raises many unrelated types
+        LOG.debug("Reddit text unavailable via yt-dlp: %s", type(exc).__name__)
+        return None
+    if not isinstance(info, dict) or str(info.get("channel_id", "")).casefold() != subreddit.casefold():
+        return None
+    title = info.get("alt_title") or info.get("title")
+    age_limit = info.get("age_limit")
+    if not isinstance(title, str) or age_limit not in (0, 18):
+        return None
+    body = info.get("description") or ""
+    if body in {"[removed]", "[deleted]"}:
+        body = ""
+    timestamp = info.get("timestamp")
+    published = datetime.fromtimestamp(timestamp, UTC) if isinstance(timestamp, (int, float)) else None
+    return RedditPost(title, str(body).strip(), subreddit, str(info.get("uploader") or ""), url,
+                      published, _count(info.get("like_count")), _count(info.get("comment_count")),
+                      over_18=age_limit == 18)
+
+
+async def _from_embedez(client: httpx.AsyncClient, subreddit: str, url: str) -> RedditPost | None:
+    """Title, author and maturity flag. Anything unexpected means unknown."""
+    try:
+        response = await client.get(EMBEDEZ, params={"q": url}, timeout=EMBEDEZ_SECONDS)
+        response.raise_for_status()
+        preview = response.json()["data"]["preview"]
+        # The first line is sometimes plain and sometimes wraps both names in links.
+        first, _, title = preview["title"].partition("<br>")
+        head = re.fullmatch(r"Posted in r/([A-Za-z0-9_]+) by u/([A-Za-z0-9_-]+)",
+                            re.sub(r"<[^>]+>", "", first))
+        adult = preview["adult"]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if not head or not title.strip() or not isinstance(adult, bool) or head[1].casefold() != subreddit.casefold():
+        return None
+    return RedditPost(unescape(title).strip(), "", subreddit, head[2], url, over_18=adult)
+
+
+class _Text(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "li":
+            self.parts.append("\n- ")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"p", "ul", "ol", "pre", "blockquote", "h1", "h2", "h3", "h4", "table", "tr"}:
+            self.parts.append("\n\n")
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+    def handle_startendtag(self, tag: str, attrs: list) -> None:
+        if tag == "br":
+            self.parts.append("\n")
+
+
+def _plain_text(markup: str) -> str:
+    # The source already puts a newline after each <br> and between blocks.
+    parser = _Text()
+    parser.feed(markup.replace("<br>\n", "\n").replace("<br>", "\n"))
+    parser.close()
+    lines = [line.rstrip() for line in "".join(parser.parts).splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+async def _microlink_text(client: httpx.AsyncClient, url: str) -> str | None:
+    """Post text, "" for a post without any, None when the lookup failed."""
+    try:
+        response = await client.get(MICROLINK, timeout=MICROLINK_SECONDS, params={
+            "url": url, "data.body.selector": "article > div.md", "data.body.attr": "html"})
+        response.raise_for_status()
+        payload = response.json()
+        if payload.get("status") != "success":
+            return None
+        markup = payload["data"].get("body")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return _plain_text(markup) if isinstance(markup, str) else ""
+
+
+async def cached_post(link: PostLink, subreddit: str) -> RedditPost | None:
+    if not link.post_id:
+        return None
+    return await asyncio.to_thread(_load, link.post_id, subreddit)
+
+
+async def fetch_fallback(link: PostLink, subreddit: str) -> RedditPost | None:
+    post_id = link.post_id
+    if not post_id:
+        return None
+    url = f"https://www.reddit.com/r/{subreddit}/comments/{post_id}/"
+    post = await _from_ytdlp(subreddit, post_id, url)
+    if post:
+        await asyncio.to_thread(_store, post_id, post)
+        return post
+    async with shared_client(timeout=httpx.Timeout(MICROLINK_SECONDS, connect=4),
+                             follow_redirects=False, trust_env=False,
+                             headers={"User-Agent": USER_AGENT}) as client:
+        # Without a maturity flag the bot refuses the post, so do not spend a
+        # Microlink request on it.
+        post = await _from_embedez(client, subreddit, url)
+        if post is None:
+            return None
+        body = await _microlink_text(client, url)
+    if body is None:
+        return post
+    post = replace(post, body=body)
+    await asyncio.to_thread(_store, post_id, post)
+    return post

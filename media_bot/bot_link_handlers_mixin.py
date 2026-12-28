@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import tempfile
@@ -555,7 +556,7 @@ class LinkHandlersMixin:
         from .adult_override import is_approved
         approved_override = is_approved(link.post_id)
         try:
-            post = await asyncio.wait_for(B.fetch_reddit_post(link, title_hint), timeout=6)
+            post = await asyncio.wait_for(B.fetch_reddit_post(link, title_hint), timeout=35)
         except TimeoutError:
             post = None
         adult = await B.reddit_adult_status(post)
@@ -617,7 +618,11 @@ class LinkHandlersMixin:
             if display_post:
                 bot_user = getattr(self, "user", None)
                 footer = f"@{bot_user.name}" if bot_user else "Discord Video Bot"
-                variant = f"v1|{'preview' if post is None else 'full'}|{footer}"
+                # The text is part of the variant: a title-only card must not
+                # be reused once the full text is available.
+                text_hash = hashlib.sha256(
+                    f"{display_post.title}\n{display_post.body}".encode()).hexdigest()[:12]
+                variant = f"v2|{'preview' if post is None else 'full'}|{footer}|{text_hash}"
                 cache_key = post.url if post else link.url
                 cards: list[Path] = []
                 cached = await asyncio.to_thread(B.CARD_CACHE.get, "reddit", cache_key, variant)

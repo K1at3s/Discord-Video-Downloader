@@ -35,6 +35,7 @@ from .media_cache import MEDIA_CACHE
 from .metadata_fallback import Preview, fetch_preview, preview_embeds  # noqa: F401
 from .provider_metrics import METRICS
 from .reddit_card import render_reddit_cards  # noqa: F401
+from .reddit_fallback import configure_post_cache
 from .reddit_post import RedditPost, fetch_reddit_post  # noqa: F401
 from .request_log import REQUESTS  # noqa: F401
 from .sizes import estimate_reddit_media_bytes, estimate_urls_bytes  # noqa: F401
@@ -158,6 +159,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         self.concurrency = concurrency
         self.started_at = time.time()
         self.adult_quota = AdultQuota(self.database_path)
+        configure_post_cache(self.database_path)
         self.user_quota = UserQuota(self.database_path, user_hourly_limit, user_daily_limit)
         self.guild_quota = GuildQuota(self.database_path, guild_hourly_limit, guild_daily_limit)
         self._health_task: asyncio.Task | None = None
