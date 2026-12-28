@@ -1,13 +1,10 @@
-"""Full public Reddit post text with RSS and archive fallbacks."""
+"""Full public Reddit post text from public archives."""
 
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
-from html import unescape
-from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 import httpx
@@ -16,7 +13,6 @@ from .http import shared_client
 from .links import PostLink, parse_link
 from .race import first_success
 
-ATOM = "{http://www.w3.org/2005/Atom}"
 ARCTIC = "https://arctic-shift.photon-reddit.com"
 PULLPUSH = "https://api.pullpush.io/reddit/search/submission/"
 TIMEOUT = httpx.Timeout(8, connect=4)
@@ -43,90 +39,9 @@ class RedditPost:
         return self.published.astimezone(timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M")
 
 
-class _Body(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.depth = 0
-        self.parts: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "div":
-            if self.depth:
-                self.depth += 1
-            elif "md" in (dict(attrs).get("class") or "").split():
-                self.depth = 1
-        elif self.depth and tag in {"p", "ul", "ol", "blockquote", "pre"}:
-            self.parts.append("\n\n")
-        elif self.depth and tag == "br":
-            self.parts.append("\n")
-        elif self.depth and tag == "li":
-            self.parts.append("\n• ")
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "div" and self.depth:
-            self.depth -= 1
-
-    def handle_data(self, data: str) -> None:
-        if self.depth:
-            self.parts.append(data)
-
-    def text(self) -> str:
-        text = "".join(self.parts).replace("\r", "")
-        text = re.sub(r"[ \t]+", " ", text)
-        text = re.sub(r"\n[ \t]+", "\n", text)
-        text = re.sub(r"\n{3,}", "\n\n", text)
-        return text.strip()
-
-
 def _subreddit(link: PostLink) -> str | None:
     match = re.search(r"^/r/([A-Za-z0-9_]+)(?:/|$)", urlsplit(link.url).path, re.IGNORECASE)
     return match.group(1) if match else None
-
-
-def _rss_post(xml: str, link: PostLink, title_hint: str | None) -> RedditPost | None:
-    subreddit = _subreddit(link)
-    if not subreddit or "<!DOCTYPE" in xml.upper() or "<!ENTITY" in xml.upper():
-        return None
-    try:
-        root = ET.fromstring(xml)
-        if root.tag != f"{ATOM}feed":
-            return None
-        entries = root.findall(f"{ATOM}entry")
-    except ET.ParseError:
-        return None
-    title_key = " ".join(title_hint.split()).casefold() if title_hint else None
-    for entry in entries:
-        post_id = (entry.findtext(f"{ATOM}id") or "").removeprefix("t3_")
-        title = (entry.findtext(f"{ATOM}title") or "").strip()
-        if link.post_id:
-            if post_id != link.post_id:
-                continue
-        elif not title_key or " ".join(title.split()).casefold() != title_key:
-            continue
-        link_element = entry.find(f"{ATOM}link")
-        href = link_element.get("href") if link_element is not None else ""
-        canonical = parse_link(href)
-        if not canonical or canonical.platform != "reddit" or canonical.post_id != post_id:
-            continue
-        if (_subreddit(canonical) or "").casefold() != subreddit.casefold():
-            continue
-        content = entry.findtext(f"{ATOM}content") or ""
-        parser = _Body()
-        parser.feed(content)
-        submitted_link = re.search(r'<a\s+[^>]*href="([^"]+)"[^>]*>\s*\[link\]\s*</a>', content, re.IGNORECASE)
-        target = unescape(submitted_link.group(1)) if submitted_link else ""
-        target_path = urlsplit(target).path
-        is_self = (bool(re.search(rf"/comments/{re.escape(post_id)}(?:/|$)", target_path, re.IGNORECASE))
-                   and not re.search(r"<img\b|<video\b", content, re.IGNORECASE)) if target else None
-        author = (entry.findtext(f"{ATOM}author/{ATOM}name") or "").removeprefix("/u/")
-        published_raw = entry.findtext(f"{ATOM}published") or entry.findtext(f"{ATOM}updated")
-        try:
-            published = datetime.fromisoformat(published_raw) if published_raw else None
-        except ValueError:
-            published = None
-        return RedditPost(title, parser.text(), subreddit, author, canonical.url, published,
-                          is_self=is_self)
-    return None
 
 
 def _archive_post(data: object, subreddit: str, post_id: str) -> RedditPost | None:
@@ -171,19 +86,6 @@ async def fetch_reddit_post(link: PostLink, title_hint: str | None = None) -> Re
     headers = {"User-Agent": USER_AGENT}
     async with shared_client(timeout=TIMEOUT, follow_redirects=False,
                                  trust_env=False, headers=headers) as client:
-        try:
-            feed_url = (f"https://www.reddit.com/r/{subreddit}/comments/{link.post_id}/.rss"
-                        if link.post_id else f"https://www.reddit.com/r/{subreddit}/new/.rss")
-            response = await client.get(feed_url, params={} if link.post_id else {"limit": "100"})
-            response.raise_for_status()
-            content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            if content_type == "application/atom+xml" and len(response.content) <= 2_000_000:
-                post = _rss_post(response.text, link, title_hint)
-                if post:
-                    return post
-        except (httpx.HTTPError, ValueError):
-            pass
-
         async def archive(route: str) -> RedditPost | None:
             try:
                 if route == "arctic":

@@ -13,7 +13,6 @@ from media_bot.errors import classify
 from media_bot.highlight_state import HighlightCache
 from media_bot.links import PostLink, find_links, parse_link
 from media_bot.progress import ProgressReporter
-from media_bot.reddit_post import _rss_post
 from media_bot.request_log import RequestLog
 from media_bot.spotify import SpotifyTrack, choose_match
 from media_bot.video_fit import extract_audio_mp3
@@ -87,11 +86,6 @@ class SecurityAndBugfixTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(_same_origin_url("https://savetwt.com", "https://169.254.169.254/latest"))
         self.assertIsNone(_same_origin_url("https://savetwt.com", "https://savetwt.com:8080/x"))
         self.assertEqual(_same_origin_url("https://savetwt.com", "/result/123"), "https://savetwt.com/result/123")
-
-    def test_reddit_rss_rejects_doctype_and_entity(self):
-        link = PostLink("reddit", "https://www.reddit.com/r/aww/comments/abc123/", "abc123")
-        xml = '<!DOCTYPE lolz [<!ENTITY lol "lol">]><feed xmlns="http://www.w3.org/2005/Atom"></feed>'
-        self.assertIsNone(_rss_post(xml, link, None))
 
     def test_highlight_cache_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:

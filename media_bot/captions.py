@@ -129,7 +129,7 @@ async def _fetch(link: PostLink, route: str, cookie_file: Path | None = None) ->
             data = response.json()[0]["data"]["children"][0]["data"]
             title, body = _clean(data.get("title")), _clean(data.get("selftext"))
             return "\n\n".join(part for part in (title, body) if part) or None
-        if route == "reddit_rss":
+        if route == "reddit_archive":
             post = await fetch_reddit_post(link)
             return "\n\n".join(part for part in (post.title, post.body) if part) if post else None
         if route == "gendownload":
@@ -203,7 +203,7 @@ async def fetch_caption(link: PostLink, cookie_file: Path | None = None) -> str 
         "instagram": ["page", "gendownload"],
         "facebook": ["page", "gendownload"],
         "tiktok": ["page", "tikwm", "gendownload"],
-        "reddit": ["reddit_rss", "reddit"],
+        "reddit": ["reddit_archive", "reddit"],
         "youtube": ["gendownload", "youtube"],
         "threads": ["page"],
         "douyin": ["page"],
