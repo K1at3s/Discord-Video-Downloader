@@ -8,11 +8,3 @@ updates:
     groups:
       python-dependencies:
         patterns: ["*"]
-
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    groups:
-      actions:
-        patterns: ["*"]
