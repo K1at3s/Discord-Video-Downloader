@@ -269,8 +269,6 @@ Testler ve denetimler yerelde çalıştırılır:
 - `coverage run -m unittest discover -s tests -q` — tüm testler ve kapsam raporu; eşik `%60` (`pyproject.toml`)
 - `pip-audit -r requirements.txt` — bilinen güvenlik açığı denetimi
 
-Dependabot [`.github/dependabot.yml`](.github/dependabot.yml) ile Python bağımlılıklarını haftalık olarak gruplanmış PR'larla günceller.
-
 ### Yerel kontroller
 
 Geliştirme araçlarını kurmak için:
