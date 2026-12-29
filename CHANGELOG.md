@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reddit: app share links (`/r/<name>/s/<code>`) are resolved to the post first, so the text and maturity fallbacks work for them too.
+- Spotify: the page lookup retries short DNS and connection failures.
+- Added `scripts/check.py` (ruff plus the full suite in parallel) and a pre-push hook that runs it.
+- Tests no longer write to the bot's real log files or need working DNS.
 - X: the media race now starts together with the card metadata lookup instead of after it, the size estimate runs in the background, the card and the `direct` route share one in-flight `fetch_post`, slow metadata sources are dropped 0.8 s after the first answer, and `cdn.syndication.twimg.com` is skipped for 10 minutes after 3 consecutive 401/403/429 answers (metadata ~4.5 s → ~0.9 s).
 - Streaming provider races start routes 0.5 s apart (`STREAM_RACE_STAGGER`), so a fast winner no longer means every provider downloads the same files.
 - Removed dead routes from default orders: `gendownload` (social platforms, 0/7), `savetwt` (0/2), `btch` (404).

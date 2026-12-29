@@ -153,7 +153,7 @@ docker compose -f cobalt.compose.yaml up -d
 - YouTube 360p/720p/1080p düğmeleri üst çözünürlük sınırıdır. Dosya yükleme sınırına sığan daha düşük bir kalite seçilebilir; bot gönderilen MP4 dosyasının adına ve durum kartına gerçek çözünürlüğü yazar.
 - Bir gönderiden en çok **100 dosya** alınır. Discord'un mesaj başına 10 dosya sınırı için dosyalar 10'arlı mesajlara bölünür. Uzun açıklamalar metin sınırına göre devam mesajlarına ayrılır.
 - X tweet metni, alıntılar, profil fotoğrafları, mavi tikler ve erişilebilen sayaçlar koyu PNG karta çizilir. Medya varsa ayrıca yüklenir.
-- Reddit metni alınabildiğinde koyu PNG sayfalarına çizilir. Birden çok sayfa aynı Media Gallery mesajındadır; 10 sayfadan sonra yeni mesaj açılır. [Reddit RSS desteğini 13 Kasım 2026'da sonlandırdığı](https://www.reddit.com/r/modnews/comments/1xuj8jp/mod_monthly_your_november_2026_newsletter_is_here/) için tam metin önce Arctic Shift ve PullPush arşivlerinde aranır. Bulunamazsa sırayla yt-dlp (Reddit bağlantınızı engellemiyorsa), sonra başlık ve +18 bilgisi için EmbedEZ, metin için Microlink denenir. Anahtar gerekmez; gönderinin açık bağlantısı bu servislere iletilir. Microlink'in ücretsiz sınırı düşüktür (28 Aralık 2026'da yanıt başlıkları günde 5 istek gösterdi), bu yüzden alınan metin veritabanında saklanır; hak bitince kart yalnızca başlıkla çıkar. Bu yollar kısa `/s/` bağlantılarında kullanılmaz. Reddit desteği en iyi çabadır.
+- Reddit metni alınabildiğinde koyu PNG sayfalarına çizilir. Birden çok sayfa aynı Media Gallery mesajındadır; 10 sayfadan sonra yeni mesaj açılır. [Reddit RSS desteğini 13 Kasım 2026'da sonlandırdığı](https://www.reddit.com/r/modnews/comments/1xuj8jp/mod_monthly_your_november_2026_newsletter_is_here/) için tam metin önce Arctic Shift ve PullPush arşivlerinde aranır. Bulunamazsa sırayla yt-dlp (Reddit bağlantınızı engellemiyorsa), sonra başlık ve +18 bilgisi için EmbedEZ, metin için Microlink denenir. Anahtar gerekmez; gönderinin açık bağlantısı bu servislere iletilir. Microlink'in ücretsiz sınırı düşüktür (28 Aralık 2026'da yanıt başlıkları günde 5 istek gösterdi), bu yüzden alınan metin veritabanında saklanır; hak bitince kart yalnızca başlıkla çıkar. Uygulamanın kısa `/s/` paylaşım bağlantıları önce asıl gönderiye çevrilir (Reddit yönlendirmesi, olmazsa EmbedEZ). Reddit desteği en iyi çabadır.
 - YouTube düğmelerini yalnızca bağlantıyı gönderen kişi kullanır. Düğmeler beş dakika geçerlidir. MP3 128 kb/sn hazırlanır; dosya embed/kart içine konmaz, **doğrudan normal ek** olarak ve `Sanatçı - Şarkı.mp3` adıyla gönderilir. Çözünürlük düğmeleri üst sınırdır.
 - YouTube sağlayıcı seçimi öğrenmelidir: son başarılı sağlayıcı (kalite bazında) önce **tek başına** denenir; yalnızca başarısız olursa veya tercih edilen sağlayıcının ölçülen p95 süresine göre belirlenen bekleme (boşsa 3–20 sn) aşılırsa diğerleri devreye girer. Böylece her istekte tüm sağlayıcılar denenmez.
 - Bu öğrenme tüm platformlarda geçerlidir: son kazanan sağlayıcı bağlam bazında (Instagram reel/story/highlight/post, Threads kısa/gönderi, diğer platformlar) hatırlanır ve `data/provider_metrics.sqlite3` içindeki `provider_winners` tablosunda saklanır. Bot yeniden başlasa da tercih korunur. Sağlayıcı sırası, son 24 saatteki başarılı denemelerin p95 süresine göre de güncellenir; `PROVIDER_HEDGE_SECONDS` boşsa bekleme süresi de bu p95'ten türetilir (3–20 sn).
@@ -286,7 +286,13 @@ $env:PYTHONIOENCODING='utf-8'; .\.venv\Scripts\python.exe -m coverage run -m uni
 .\.venv\Scripts\python.exe -m pip_audit -r requirements.txt --progress-spinner off
 ```
 
-[`pre-commit`](https://pre-commit.com/) isteğe bağlıdır; bir kez `pip install pre-commit` ve `pre-commit install` çalıştırdıktan sonra her commit'te YAML/TOML doğrulaması, büyük dosya kontrolü, boşluk düzeltmesi ve `ruff --fix` uygulanır.
+[`pre-commit`](https://pre-commit.com/) isteğe bağlıdır; bir kez `pip install pre-commit` ve `pre-commit install` çalıştırdıktan sonra her commit'te YAML/TOML doğrulaması, büyük dosya kontrolü, boşluk düzeltmesi ve `ruff --fix` uygulanır; her push'tan önce de `ruff` ve tüm testler çalışır, biri geçmezse push durur. Yalnız push kontrolü için `pre-commit install --hook-type pre-push` yeterlidir.
+
+Aynı kontrolü elle çalıştırmak için (testler 4 parça halinde paralel, yaklaşık 40 sn):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\check.py
+```
 
 ### Benchmark
 
