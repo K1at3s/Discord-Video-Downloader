@@ -17,7 +17,30 @@ from dataclasses import dataclass
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
+# Longest wait for a download someone else already started.
+SHARED_DOWNLOAD_SECONDS = 300
 MEDIA_SUFFIXES = {".mp4", ".mov", ".webm", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp3"}
+
+
+async def wait_shared(future: asyncio.Future, timeout: float = SHARED_DOWNLOAD_SECONDS) -> None:
+    """Wait for another request's download without owning it.
+
+    Awaiting the future directly would cancel it for everyone when one waiter
+    is cancelled. The outcome is read from the cache, not from the future.
+    """
+    if not future.done():
+        await asyncio.wait({future}, timeout=timeout)
+
+
+def settle_shared(future: asyncio.Future | None, result=None, exc: Exception | None = None) -> None:
+    if future is None or future.done():
+        return
+    if exc is None:
+        future.set_result(result)
+        return
+    future.set_exception(exc)
+    # Waiters ignore the error; without this asyncio logs it as never retrieved.
+    future.exception()
 
 
 @dataclass
@@ -243,11 +266,7 @@ class MediaCache:
     async def singleflight_finish(self, key: str, result=None, exc: Exception | None = None):
         async with self._lock:
             fut = self._inflight.pop(key, None)
-        if fut and not fut.done():
-            if exc is not None:
-                fut.set_exception(exc)
-            else:
-                fut.set_result(result)
+        settle_shared(fut, result, exc)
 
     def key_for(self, platform: str, url: str, cookie: bool, variant: str = "") -> str:
         return self._key(platform, url, cookie, variant)

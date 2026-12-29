@@ -28,7 +28,7 @@ from .highlight_state import HIGHLIGHTS, format_wait, highlight_id
 from .indownio import download_indownio, is_rate_limited_message
 from .limits import MAX_MEDIA_ITEMS
 from .links import PostLink
-from .media_cache import MEDIA_CACHE
+from .media_cache import MEDIA_CACHE, wait_shared
 from .provider_metrics import METRICS
 from .race import first_success
 from .sizes import estimate_reddit_media_bytes
@@ -661,10 +661,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                 return files, cached.provider
         cache_leader, cache_fut = await MEDIA_CACHE.singleflight_start(cache_key)
         if not cache_leader:
-            try:
-                await cache_fut
-            except Exception:
-                pass
+            await wait_shared(cache_fut)
             cached = await asyncio.to_thread(MEDIA_CACHE.get, link.platform, link.url, bool(cookie_file))
             if cached:
                 await asyncio.to_thread(MEDIA_CACHE.copy_to, cached, folder)
@@ -951,10 +948,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                 # Single-flight: only one download per highlight ID.
                 leader, fut = await HIGHLIGHTS.cache.singleflight_start(hid)
                 if not leader:
-                    try:
-                        await fut
-                    except Exception:
-                        pass
+                    await wait_shared(fut)
                     cached = await asyncio.to_thread(HIGHLIGHTS.cache.get, hid)
                     if cached:
                         await asyncio.to_thread(HIGHLIGHTS.cache.copy_to, cached, folder)

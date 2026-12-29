@@ -92,7 +92,6 @@ def suggest_quality(kind: str, width: int | None, height: int | None,
     return "original"
 
 
-CHOICES = {"mp3", "360", "720", "1080"}
 
 
 async def fetch_youtube_meta(url: str) -> tuple[str | None, str | None]:
@@ -634,13 +633,15 @@ async def fetch_playlist_links(url: str, *, limit: int = 5) -> list[PostLink]:
     )
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
-    except (TimeoutError, asyncio.CancelledError):
+    except (TimeoutError, asyncio.CancelledError) as exc:
         if proc.returncode is None:
             try:
                 proc.kill()
             except ProcessLookupError:
                 pass
         await proc.communicate()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         return []
     if proc.returncode != 0:
         return []
@@ -725,13 +726,15 @@ async def fetch_youtube_transcript(url: str, *, lang: str = "tr,en",
         )
         try:
             await asyncio.wait_for(proc.communicate(), timeout=35)
-        except (TimeoutError, asyncio.CancelledError):
+        except (TimeoutError, asyncio.CancelledError) as exc:
             if proc.returncode is None:
                 try:
                     proc.kill()
                 except ProcessLookupError:
                     pass
             await proc.communicate()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             return None
         vtt_files = sorted(folder.glob("*.vtt"))
         if not vtt_files:

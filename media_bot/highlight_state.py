@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .media_cache import settle_shared
 from .sqlite_util import open_db
 
 LOG = logging.getLogger(__name__)
@@ -448,11 +449,7 @@ class HighlightCache:
     async def singleflight_finish(self, hid: str, result, exc: Exception | None = None):
         async with self._lock:
             fut = self._inflight.pop(hid, None)
-        if fut and not fut.done():
-            if exc is not None:
-                fut.set_exception(exc)
-            else:
-                fut.set_result(result)
+        settle_shared(fut, result, exc)
 
 
 class HighlightState:
