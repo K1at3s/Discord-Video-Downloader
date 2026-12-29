@@ -50,6 +50,8 @@ _COMMAND_TRANSLATIONS = {
     "Silmeyi onayla": "Confirm deletion",
     "Açılıp kapatılacak platform (örn. instagram)": "Platform to enable/disable (e.g. instagram)",
     "Seçili platform bu sunucuda açık mı?": "Whether the selected platform is enabled in this server",
+    "İşlem günlüğü kanalı": "Request log channel",
+    "İşlem günlüğünü kapat": "Turn the request log off",
     "başarılı, başarısız, bekleyen, atlanan": "success, failure, pending, skipped",
     # Choice names
     "Her zaman sor": "Always ask",
@@ -208,7 +210,8 @@ def register_commands(bot) -> None:
         platform_acik=loc("Seçili platform bu sunucuda açık mı?"),
         kanal=loc("Otomatik indirme açılıp kapatılacak kanal"),
         kanal_acik=loc("Seçili kanalda otomatik indirme açık mı?"),
-        log_kanal=loc("İşlem günlüğü kanalı (boş = kapat)"),
+        log_kanal=loc("İşlem günlüğü kanalı"),
+        log_kapat=loc("İşlem günlüğünü kapat"),
     )
     @discord.app_commands.choices(youtube=[
         discord.app_commands.Choice(name=loc("Her zaman sor"), value="sor"),
@@ -230,7 +233,8 @@ def register_commands(bot) -> None:
                    platform_acik: bool | None = None,
                    kanal: discord.TextChannel | None = None,
                    kanal_acik: bool | None = None,
-                   log_kanal: discord.TextChannel | None = None) -> None:
+                   log_kanal: discord.TextChannel | None = None,
+                   log_kapat: bool = False) -> None:
         locale = i18n.locale_code(interaction)
         guild = interaction.guild
         if guild is None:
@@ -259,7 +263,7 @@ def register_commands(bot) -> None:
                    or yanitla is not None or dil is not None
                    or (platform is not None and platform_acik is not None)
                    or (kanal is not None and kanal_acik is not None)
-                   or log_kanal is not None)
+                   or log_kanal is not None or log_kapat)
         try:
             disabled_platforms = None
             if platform is not None and platform_acik is not None:
@@ -289,7 +293,7 @@ def register_commands(bot) -> None:
                     locale=dil.value if dil else None,
                     disabled_platforms=disabled_platforms,
                     disabled_channels=disabled_channels,
-                    log_channel_id=log_kanal.id if log_kanal else None,
+                    log_channel_id=0 if log_kapat else (log_kanal.id if log_kanal else None),
                 )
             else:
                 settings = SETTINGS.get(guild.id)

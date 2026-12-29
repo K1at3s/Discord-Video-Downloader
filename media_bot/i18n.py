@@ -356,6 +356,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "tr": "Günlük +18 indirme hakkını kullandın. Yeni hak Türkiye saatiyle gece yarısında açılır.",
         "en": "You used today's +18 download allowance. It resets at midnight Turkey time.",
     },
+    "log_channel_unknown": {
+        "tr": "Bu sunucuda böyle bir kanal bulunamadı.",
+        "en": "There is no such channel in this server.",
+    },
     "channel_not_allowed": {
         "tr": "Bot bu kanalda indirme yapacak şekilde ayarlanmamış.",
         "en": "The bot is not set up to download in this channel.",

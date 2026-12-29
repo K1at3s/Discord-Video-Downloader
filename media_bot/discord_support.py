@@ -36,6 +36,12 @@ def upload_limit(message: object | None, configured: int) -> int:
     return max(1, min(limit, UPLOAD_CEILING))
 
 
+def guild_channel(guild: object | None, channel_id: int):
+    """Channel or thread ``channel_id`` of this guild, never of another one."""
+    lookup = getattr(guild, "get_channel_or_thread", None) or getattr(guild, "get_channel", None)
+    return lookup(channel_id) if lookup else None
+
+
 def source_button(url: str) -> discord.ui.View:
     view = discord.ui.View(timeout=None)
     view.add_item(discord.ui.Button(label="Kaynak", emoji="🔗", style=discord.ButtonStyle.link, url=url))

@@ -11,6 +11,7 @@ from . import i18n
 from .card_cache import CARD_CACHE
 from .circuit_breaker import BREAKERS
 from .disk import disk_status
+from .discord_support import guild_channel
 from .guild_settings import SETTINGS
 from .highlight_state import HIGHLIGHTS, format_wait
 from .maintenance import MAINTENANCE
@@ -262,6 +263,9 @@ class AdminCommandsMixin:
                     digits = value.strip("<#>")
                     if not digits.isdecimal():
                         await self._reply(message, usage)
+                        return
+                    if guild_channel(guild, int(digits)) is None:
+                        await self._reply(message, i18n.t("log_channel_unknown", locale))
                         return
                     changes["log_channel_id"] = int(digits)
                 index += 2

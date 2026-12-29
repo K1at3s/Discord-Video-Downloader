@@ -13,7 +13,7 @@ import discord
 from . import i18n
 from .bot_runtime import _upload_too_large
 from .cancel_view import CancelView
-from .discord_support import RequestedMessage
+from .discord_support import RequestedMessage, guild_channel
 from .guild_settings import SETTINGS
 from .job_queue import JOB_QUEUE
 from .links import PostLink
@@ -377,12 +377,9 @@ class OrchestrationMixin:
     async def _send_log_entry(self, channel_id: int, message, link, outcome: str,
                               detail: str, elapsed_ms: int, file_count: int,
                               total_bytes: int) -> None:
-        channel = None
-        guild = getattr(message, "guild", None)
-        if guild is not None and hasattr(guild, "get_channel"):
-            channel = guild.get_channel(channel_id)
-        if channel is None and hasattr(self, "get_channel"):
-            channel = self.get_channel(channel_id)
+        # Only this guild's own channels: the setting is a plain ID, and looking
+        # it up globally would let one server write into another server's channel.
+        channel = guild_channel(getattr(message, "guild", None), channel_id)
         if channel is None:
             return
         colors = {"success": 0x57F287, "failure": 0xED4245, "skipped": 0xFEE75C}
