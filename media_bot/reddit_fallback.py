@@ -26,7 +26,7 @@ import yt_dlp
 
 from .http import shared_client
 from .links import PostLink, parse_link
-from .reddit_post import USER_AGENT, RedditPost, _subreddit
+from .reddit_post import ARCTIC, USER_AGENT, RedditPost, _subreddit
 from .sqlite_util import open_db
 
 LOG = logging.getLogger(__name__)
@@ -225,6 +225,37 @@ async def resolve_share_link(client: httpx.AsyncClient, link: PostLink,
         found = parse_link(target) if isinstance(target, str) else None
         if (found and found.platform == "reddit" and found.post_id
                 and (_subreddit(found) or "").casefold() == subreddit.casefold()):
+            return found
+    return None
+
+
+async def resolve_bare_link(client: httpx.AsyncClient, link: PostLink) -> PostLink | None:
+    """Find the community of a post link that lacks it (redd.it/<id>, /gallery/<id>)."""
+    match = re.search(r"(?:/comments/|/gallery/|redd\.it/)([a-z0-9]+)", link.url, re.IGNORECASE)
+    post_id = link.post_id or (match.group(1) if match else None)
+    if not post_id:
+        return None
+
+    async def from_archive() -> str:
+        response = await client.get(f"{ARCTIC}/api/posts/ids", params={"ids": post_id})
+        response.raise_for_status()
+        row = response.json()["data"][0]
+        return f"https://www.reddit.com/r/{row['subreddit']}/comments/{row['id']}/"
+
+    async def from_embedez() -> str:
+        response = await client.get(EMBEDEZ_SEARCH, params={
+            "q": f"https://www.reddit.com/comments/{post_id}/"})
+        response.raise_for_status()
+        return response.json()["data"]["originalUrl"]
+
+    for route in (from_archive, from_embedez):
+        try:
+            target = await route()
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+            LOG.debug("Reddit post lookup failed: %s", type(exc).__name__)
+            continue
+        found = parse_link(target) if isinstance(target, str) else None
+        if found and found.platform == "reddit" and found.post_id == post_id and _subreddit(found):
             return found
     return None
 

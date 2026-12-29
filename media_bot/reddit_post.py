@@ -83,11 +83,19 @@ def _archive_post(data: object, subreddit: str, post_id: str) -> RedditPost | No
 
 
 async def fetch_reddit_post(link: PostLink, title_hint: str | None = None) -> RedditPost | None:
+    from .reddit_fallback import cached_post, fetch_fallback, resolve_bare_link, resolve_share_link
+    headers = {"User-Agent": USER_AGENT}
     subreddit = _subreddit(link)
     if not subreddit:
-        return None
-    from .reddit_fallback import cached_post, fetch_fallback, resolve_share_link
-    headers = {"User-Agent": USER_AGENT}
+        async with shared_client(timeout=TIMEOUT, follow_redirects=False, trust_env=False,
+                                 headers=headers, retries=2) as client:
+            try:
+                link = await asyncio.wait_for(resolve_bare_link(client, link), SHARE_LINK_SECONDS)
+            except TimeoutError:
+                link = None
+        subreddit = _subreddit(link) if link else None
+        if not subreddit:
+            return None
     if not link.post_id:
         async with shared_client(timeout=TIMEOUT, follow_redirects=False, trust_env=False,
                                  headers=headers, retries=2) as client:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit, urlunsplit
 
 from .safety import is_safe_http_url
@@ -198,7 +198,7 @@ def find_links(text: str, limit: int = 3) -> list[PostLink]:
             pos = match.start()
             is_spoiler = any(start < pos < end for start, end in spoiler_spans)
             if is_spoiler:
-                link = PostLink(link.platform, link.url, link.post_id, spoiler=True)
+                link = replace(link, spoiler=True)
             found.append(link)
             seen.add(link.url)
         if len(found) >= limit:

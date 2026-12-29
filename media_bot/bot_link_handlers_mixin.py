@@ -79,8 +79,8 @@ class LinkHandlersMixin:
         return ThreadMessage(message, thread)
 
     async def _fit_attachments(self, files: list[Path], message: object) -> list[Path] | None:
-        B = __import__("media_bot.bot", fromlist=[""])
         """Reencode oversized videos after a 413 so one retry can succeed."""
+        B = __import__("media_bot.bot", fromlist=[""])
         limit = B.upload_limit(message, self.upload_bytes)
         reduced: list[Path] = []
         changed = False
@@ -532,6 +532,7 @@ class LinkHandlersMixin:
             if not await self.adult_quota.aclaim(message.author.id, istanbul_day()):
                 await self._reply(message, i18n.t("adult_daily_limit", locale))
                 return "failure", []
+        spoiler = {"spoiler": True} if link.spoiler else {}
         with tempfile.TemporaryDirectory(prefix="discord-bluesky-") as tmp:
             await set_status(i18n.t("downloading", locale))
             try:
@@ -558,7 +559,9 @@ class LinkHandlersMixin:
                                                           chunks[0] if index == 0 else None,
                                                           link.url, part=index + 1,
                                                           show_missing_caption=False,
-                                                          descriptions=list(post.alt_texts[index * 10:(index + 1) * 10])))
+                                                          descriptions=list(post.alt_texts[index * 10:(index + 1) * 10]),
+                                                          **spoiler),
+                                  **spoiler)
             for index, chunk in enumerate(chunks[1:], len(batches) + 1):
                 await self._reply(message, view=B.media_gallery_view("bluesky", [], chunk,
                                                                    link.url, part=index,
@@ -596,6 +599,7 @@ class LinkHandlersMixin:
         media_files: list[Path] = []
         pending_cards: list[Path] = []
         progress = ProgressReporter(status_message, locale)
+        spoiler = {"spoiler": True} if link.spoiler else {}
 
         async def send_gallery(files: list[Path]) -> None:
             total = len(list(attachment_batches(files)))
@@ -604,7 +608,8 @@ class LinkHandlersMixin:
                 await self._reply(
                     message, files=batch,
                     view=B.media_gallery_view("reddit", batch, None, source_url,
-                                              part=index, show_missing_caption=False),
+                                              part=index, show_missing_caption=False, **spoiler),
+                    **spoiler,
                 )
 
         with tempfile.TemporaryDirectory(prefix="discord-reddit-") as tmp:
