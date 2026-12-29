@@ -229,7 +229,8 @@ class RequestLog:
             outcome = "failure"
         LOG.info(
             "request_log guild=%s user=%s platform=%s outcome=%s files=%d bytes=%d elapsed_ms=%d url=%s detail=%s",
-            guild_id, user_id, platform, outcome, file_count, bytes, elapsed_ms, url, (detail or "")[:200],
+            guild_id, user_id, platform, outcome, file_count, bytes, elapsed_ms,
+            url if self.store_url else "-", (detail or "")[:200],
         )
         if self.path is None:
             return None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import ipaddress
 import json
 import logging
 import threading
@@ -147,7 +148,27 @@ class _Handler(BaseHTTPRequestHandler):
     server: HealthServer
     timeout = 10
 
+    def _trusted_host(self) -> bool:
+        """Accept only ``localhost`` or an IP address as the Host header.
+
+        The pages show user names. A website can point its own domain at
+        127.0.0.1 and read them from the owner's browser (DNS rebinding); such
+        a request always carries that domain here.
+        """
+        host = (self.headers.get("Host") or "").strip().lower()
+        name = host[1:].partition("]")[0] if host.startswith("[") else host.partition(":")[0]
+        if name in {"", "localhost"}:
+            return True
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            return False
+        return True
+
     def do_GET(self) -> None:
+        if not self._trusted_host():
+            self.send_error(403)
+            return
         path = self.path.split("?", 1)[0]
         if path == "/metrics":
             self._serve_metrics()

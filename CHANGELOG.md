@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Security: `/mp3`, `/playlist`, "Medyayı indir" and the MP3 button now obey `CHANNEL_IDS`, the user, server and burst limits and maintenance mode, and are logged. `/mp3` applies the Reddit +18 rule. The retry button obeys the burst limit.
+- Security: `.env.example` no longer names an owner. Set `STATS_OWNER_ID` to your own ID; a copy of the old example gave a stranger the owner commands.
+- Security: request log entries only go to a channel of the same server; `/ayar log_kapat:` turns the log off.
+- Security: the local dashboard only answers requests for `localhost` or an IP address.
+- Security: `defender-exclusions.ps1` no longer excludes downloaded media or every `python.exe`; run it with `-RemoveOld` to take the old exclusions back.
+- `REQUEST_LOG_STORE_URL=0` also keeps URLs out of the request lines in the log file.
+- Fixed: cancelling a download no longer cancels other users waiting for the same link, and a user over their quota no longer uses up the server's quota.
+- Reddit: `redd.it/<id>`, `/gallery/<id>` and `/comments/<id>` links work, spoiler links stay spoilers (Bluesky too), and a failed lookup is no longer reported as a +18 problem.
+- `restore_backup.ps1` sets the current databases aside with their write-ahead logs, which could otherwise overwrite restored data.
 - Reddit: text that EmbedEZ already returns is used directly, so Microlink's five free daily requests are kept for posts that need them.
 - Reddit: app share links (`/r/<name>/s/<code>`) are resolved to the post first, so the text and maturity fallbacks work for them too.
 - Spotify: the page lookup retries short DNS and connection failures.

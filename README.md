@@ -58,7 +58,7 @@ Copy-Item .env.example .env
 .\start-bot.ps1
 ```
 
-Botu `Ctrl+C` ile durdurabilirsiniz. Linux/macOS'ta sanal ortamı etkinleştirip `python -m media_bot.bot` çalıştırın. Botun çevrimiçi kalması için çalıştığı makine açık kalmalıdır. Windows'ta indirme/ffmpeg gecikmesini azaltmak için yönetici PowerShell'de `.\scripts\defender-exclusions.ps1` çalıştırabilirsiniz (proje, `data`, `.venv`, `vendor` ve python/ffmpeg süreçleri için Defender istisnası ekler).
+Botu `Ctrl+C` ile durdurabilirsiniz. Linux/macOS'ta sanal ortamı etkinleştirip `python -m media_bot.bot` çalıştırın. Botun çevrimiçi kalması için çalıştığı makine açık kalmalıdır. Windows'ta indirme/ffmpeg gecikmesini azaltmak için yönetici PowerShell'de `.\scripts\defender-exclusions.ps1` çalıştırabilirsiniz (`.venv` ve `vendor` klasörleri için Defender istisnası ekler; indirilen medya taranmaya devam eder. Betiğin eski sürümünü çalıştırdıysanız `-RemoveOld` ile geniş istisnaları kaldırın).
 
 **Kurulum kontrolü:** `.\scripts\doctor.ps1` Python sürümünü, temel paketleri, `ffmpeg`/`ffprobe` yolunu, `.env` ve token'ı, `data/` yazma iznini, boş disk alanını, çerez sürelerini, Cobalt erişimini ve açıksa `/healthz` yanıtını tek komutla denetler. Kritik sorun varsa çıkış kodu `1` olur.
 
@@ -76,7 +76,7 @@ Görev, `scripts\run-bot-loop.ps1` betiğini çalıştırır. Betik bir mutex il
 
 **Günlük dosyası:** `data/bot.log` varsayılan olarak 10 MB'ta döner ve 7 eski dosya tutar (`LOG_FILE`, `LOG_LEVEL`).
 
-**Sağlık uç noktası:** `HEALTH_PORT` sıfırdan büyükse `http://127.0.0.1:<port>/healthz` JSON, `http://127.0.0.1:<port>/metrics` Prometheus text format döner. `/healthz`; durum, uptime, sunucu sayısı, gecikme, iş kuyruğu (çalışan/bekleyen/kapasite), boş disk ve eşik, son yedek yaşı, açık devre kesiciler, Cobalt yapılandırması, bakım modu ve çerez sayılarını içerir. Varsayılan kapalıdır; dışarıya açmadan önce güvenlik duvarını ve ters vekili düşünün.
+**Sağlık uç noktası:** `HEALTH_PORT` sıfırdan büyükse `http://127.0.0.1:<port>/healthz` JSON, `http://127.0.0.1:<port>/metrics` Prometheus text format döner. `/healthz`; durum, uptime, sunucu sayısı, gecikme, iş kuyruğu (çalışan/bekleyen/kapasite), boş disk ve eşik, son yedek yaşı, açık devre kesiciler, Cobalt yapılandırması, bakım modu ve çerez sayılarını içerir. Varsayılan kapalıdır; dışarıya açmadan önce güvenlik duvarını ve ters vekili düşünün. İstekler yalnızca `localhost` veya IP adresiyle kabul edilir; ters vekil `Host` başlığını `127.0.0.1` olarak iletmelidir.
 
 **Yedekler:** Bot her `BACKUP_INTERVAL_HOURS` saatte (varsayılan 24) `bot.sqlite3`, `provider_metrics.sqlite3` ve `request_log.sqlite3` dosyalarını `data/backups/<tarih>/` altına `sqlite3.Connection.backup` ile kopyalar; `BACKUP_KEEP` kadar klasör saklar ve `BACKUP_MAX_AGE_DAYS` değerinden eski klasörleri temizler. Geri yükleme için botu durdurun, `data/` içindeki mevcut `.sqlite3` dosyalarını yedekleyin, sonra `scripts/restore_backup.ps1 -BackupDir data/backups/<tarih>` ile seçili yedeği geri kopyalayın. Script çalışırken botun kapalı olduğundan emin olun. SQLite `integrity_check` başarısız olursa bot bakım moduna alınır ve sahibine uyarı gönderilir; ayrıntı için günlükleri kontrol edin.
 
@@ -116,7 +116,7 @@ Görev, `scripts\run-bot-loop.ps1` betiğini çalıştırır. Betik bir mutex il
 | `USER_DAILY_LIMIT` | `200` | Kullanıcı başına günlük genel bağlantı limiti; `0` kapatır |
 | `GUILD_HOURLY_LIMIT` | `0` | Sunucu başına saatlik genel bağlantı limiti; `0` kapatır |
 | `GUILD_DAILY_LIMIT` | `0` | Sunucu başına günlük genel bağlantı limiti; `0` kapatır |
-| `STATS_OWNER_ID` | `1065352859195015260` | `!stats` / `!panel` ve başka kullanıcının `!info` sorgusunu kullanabilecek tek Discord kullanıcı ID'si |
+| `STATS_OWNER_ID` | Boş | Kendi ID'nizi yazın (boşsa sahip komutları kapalıdır): `!stats` / `!panel` ve başka kullanıcının `!info` sorgusunu kullanabilecek tek Discord kullanıcı ID'si |
 | `MAINTENANCE_MODE` | *(boş)* | `1` ise bot açılışta bakım modunda başlar; boşsa son durum `data/maintenance.json` dosyasından okunur |
 | `MAINTENANCE_MESSAGE` | *(varsayılan metin)* | Bakım açıkken kullanıcılara gösterilecek özel mesaj |
 | `REQUEST_LOG_RETENTION_DAYS` | `30` | İşlem kayıtlarının saklanma süresi (gün) |
@@ -266,7 +266,7 @@ Testler, üçüncü taraf web servislerinin her zaman çalışacağını garanti
 Testler ve denetimler yerelde çalıştırılır:
 
 - `ruff check` — kod kalitesi ve kullanılmayan içe aktarma denetimi (`pyproject.toml` ile yapılandırılmış)
-- `coverage run -m unittest discover -s tests -q` — tüm testler ve kapsam raporu; eşik `%60` (`pyproject.toml`)
+- `coverage run -m unittest discover -s tests -q` — tüm testler ve kapsam raporu; eşik `%70` (`pyproject.toml`)
 - `pip-audit -r requirements.txt` — bilinen güvenlik açığı denetimi
 
 ### Yerel kontroller
@@ -324,7 +324,7 @@ Token, çerez dosyası, SQLite veritabanı ve indirilen medya dosyalarını repo
 - **Spoiler desteği:** `||https://...||` şeklinde gönderilen bağlantılar Discord spoiler etiketiyle yüklenir.
 - **Mesaj altı aksiyonlar:** Videolarda `🎵 MP3`, tüm medya mesajlarında `🗑️ Sil` (paylaşan, moderatör veya sahip) düğmesi.
 - **Sağ tık menüsü:** Herhangi bir mesajda *Uygulamalar → Medyayı indir*.
-- **Slash komutları:** `/mp3` (herhangi bir videodan 128k MP3), `/playlist` (YouTube oynatma listesinden 1–5 video), `/ayar kanal:` ve `/ayar log_kanal:`.
+- **Slash komutları:** `/mp3` (herhangi bir videodan 128k MP3), `/playlist` (YouTube oynatma listesinden 1–5 video), `/ayar kanal:`, `/ayar log_kanal:` ve `/ayar log_kapat:`. Bağlantı kotaları, `CHANNEL_IDS` ve +18 kuralı komutlarda ve düğmelerde de geçerlidir.
 - **Kanal içi tekrar algılama:** Aynı kanalda son 10 dakikada başarıyla indirilen bir bağlantı tekrar atılırsa önceki mesaja bağlantı verir.
 - **Kalıcı iş kuyruğu:** Yeniden başlatma sırasında yarım kalan indirmeler açılışta otomatik kurtarılır (`data/job_queue.sqlite3`).
 - **Yerel durum paneli:** `HEALTH_PORT` açıkken `http://127.0.0.1:<port>/dashboard`.

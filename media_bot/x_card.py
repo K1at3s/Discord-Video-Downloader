@@ -517,12 +517,12 @@ async def _avatar(url: str | None) -> Image.Image | None:
             response.raise_for_status()
             if len(response.content) > 2_000_000:
                 return None
-        image = Image.open(io.BytesIO(response.content))
+        image = Image.open(io.BytesIO(response.content), formats=("JPEG", "PNG", "WEBP", "GIF"))
         if image.width * image.height > 40_000_000:
             return None
         image = image.convert("RGB")
         return ImageOps.fit(image, (96, 96))
-    except (httpx.HTTPError, OSError):
+    except (httpx.HTTPError, OSError, Image.DecompressionBombError):
         return None
 
 
