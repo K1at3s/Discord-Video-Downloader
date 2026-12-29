@@ -12,7 +12,7 @@ from pathlib import Path
 import discord
 
 from .adult import AdultQuota, reddit_adult_status  # noqa: F401
-from .backup import backup_databases, database_paths, latest_backup
+from .backup import backup_databases, copy_snapshot, database_paths, latest_backup
 from .bluesky import download_bluesky_media, fetch_bluesky_post  # noqa: F401
 from .captions import _clean, display_chunks, fetch_caption  # noqa: F401
 from .card_cache import CARD_CACHE
@@ -165,6 +165,7 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         self._health_task: asyncio.Task | None = None
         self._health_skips = 0
         self._backup_task: asyncio.Task | None = None
+        self._backup_copy_ok: bool | None = None  # None: no second location, or not tried yet
         self._temp_cleanup_task: asyncio.Task | None = None
         self._health_server = None
         self._cookie_checked = False
@@ -310,7 +311,9 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         cards = CARD_CACHE.stats()
         slots = self.job_slots.snapshot()
         backup = latest_backup(self.database_path.parent / "backups")
-        backup_info: dict[str, str | float | None] = {"last": None, "age_hours": None}
+        backup_info: dict[str, str | float | bool | None] = {
+            "last": None, "age_hours": None, "copy_ok": getattr(self, "_backup_copy_ok", None),
+        }
         if backup is not None:
             backup_info["last"] = backup.name
             try:
@@ -534,12 +537,17 @@ class MediaBot(AdminCommandsMixin, LinkHandlersMixin, OrchestrationMixin, discor
         max_age_days = _bounded_int("BACKUP_MAX_AGE_DAYS", 30, 0, 3650)
         vacuum_hours = _bounded_int("DB_VACUUM_HOURS", 168, 0, 24 * 30)
         root = self.database_path.parent / "backups"
+        copy_dir = os.getenv("BACKUP_COPY_DIR", "").strip()
         # Give startup work (migrations, log panel) a moment before touching disks.
         await asyncio.sleep(60)
         while not self.is_closed():
             try:
                 paths = database_paths(self.database_path)
-                await asyncio.to_thread(backup_databases, paths, root, keep, max_age_days=max_age_days)
+                snapshot = await asyncio.to_thread(backup_databases, paths, root, keep, max_age_days=max_age_days)
+                if snapshot and copy_dir:
+                    copied = await asyncio.to_thread(copy_snapshot, snapshot, Path(copy_dir), keep,
+                                                     max_age_days=max_age_days)
+                    self._backup_copy_ok = copied is not None
                 from .backup import cleanup_stale_temp_dirs
                 await asyncio.to_thread(cleanup_stale_temp_dirs, "discord-", _bounded_int("TEMP_CLEANUP_MAX_AGE_HOURS", 2, 1, 168))
                 now = time.time()

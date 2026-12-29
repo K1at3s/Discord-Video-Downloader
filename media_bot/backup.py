@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import time
@@ -13,6 +14,36 @@ from datetime import datetime
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
+
+
+def _is_snapshot(path: Path) -> bool:
+    """Only folders named by ``backup_databases``; pruning must not touch others."""
+    return bool(re.fullmatch(r"\d{8}-\d{6}", path.name)) and path.is_dir()
+
+
+def copy_snapshot(folder: Path, destination: Path, keep: int = 7, *,
+                  max_age_days: int = 0) -> Path | None:
+    """Copy one snapshot to a second disk or a synced folder.
+
+    The parent of ``destination`` must exist, so an unplugged disk is reported
+    instead of quietly filling the same drive. Never raises: the local snapshot
+    is already safe at this point.
+    """
+    destination = Path(destination)
+    target = destination / folder.name
+    partial = destination / f"{folder.name}.partial"
+    try:
+        destination.mkdir(exist_ok=True)
+        shutil.rmtree(partial, ignore_errors=True)
+        shutil.copytree(folder, partial)
+        partial.rename(target)
+    except OSError as exc:
+        LOG.warning("Yedek ikinci konuma kopyalanamadı (%s): %s", destination, exc)
+        shutil.rmtree(partial, ignore_errors=True)
+        return None
+    LOG.info("Yedek ikinci konuma kopyalandı: %s", target)
+    prune_backups(destination, keep, max_age_days=max_age_days)
+    return target
 
 
 def backup_databases(paths: Sequence[Path], root: Path, keep: int = 7,
@@ -60,8 +91,7 @@ def latest_backup(root: Path) -> Path | None:
     if not root.is_dir():
         return None
     folders = [
-        child for child in root.iterdir()
-        if child.is_dir() and len(child.name) == 15 and child.name[8] == "-"
+        child for child in root.iterdir() if _is_snapshot(child)
     ]
     return max(folders, key=lambda item: item.name, default=None)
 
@@ -73,8 +103,7 @@ def prune_backups(root: Path, keep: int = 7, *, max_age_days: int = 0,
     if not root.is_dir():
         return []
     folders = sorted(
-        (child for child in root.iterdir()
-         if child.is_dir() and len(child.name) == 15 and child.name[8] == "-"),
+        (child for child in root.iterdir() if _is_snapshot(child)),
         key=lambda child: child.name,
     )
     removed: list[Path] = []

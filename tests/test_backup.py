@@ -10,6 +10,7 @@ from media_bot.backup import (
     backup_databases,
     backup_enabled,
     cleanup_stale_temp_dirs,
+    copy_snapshot,
     database_paths,
     latest_backup,
     prune_backups,
@@ -27,6 +28,26 @@ class BackupTests(unittest.TestCase):
             db.execute("create table t(x int)")
             db.execute("insert into t(x) values (1)")
         return path
+
+    def test_snapshot_is_copied_to_a_second_place(self):
+        db = self._make_db()
+        second = self.tmp / "second"
+        (self.tmp / "second").mkdir()
+        # Looks close to a snapshot name, but is the user's own folder.
+        own = second / "Projects-2026ab"
+        own.mkdir()
+        for now in (1000, 2000):
+            folder = backup_databases([db], self.tmp / "backups", now=now)
+            self.assertIsNotNone(copy_snapshot(folder, second, keep=1))
+        self.assertEqual({path.name for path in second.iterdir()}, {folder.name, own.name})
+        self.assertTrue((second / folder.name / db.name).is_file())
+
+    def test_missing_second_disk_is_reported_not_created(self):
+        folder = backup_databases([self._make_db()], self.tmp / "backups", now=1000)
+        with self.assertLogs("media_bot.backup", "WARNING"):
+            self.assertIsNone(copy_snapshot(folder, self.tmp / "unplugged" / "bot"))
+        self.assertFalse((self.tmp / "unplugged").exists())
+        self.assertTrue(folder.is_dir())
 
     def test_backup_and_latest_and_prune(self):
         db = self._make_db()
