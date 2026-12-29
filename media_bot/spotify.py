@@ -72,7 +72,7 @@ async def fetch_track(link: PostLink) -> SpotifyTrack:
     if not re.fullmatch(r"https://open\.spotify\.com/(track|episode)/[A-Za-z0-9]+", link.url):
         raise DownloadError("Spotify tekil parça veya bölüm bağlantısı gerekli.")
     try:
-        async with shared_client(timeout=httpx.Timeout(10, connect=4), trust_env=False) as client:
+        async with shared_client(timeout=httpx.Timeout(10, connect=4), trust_env=False, retries=4) as client:
             response = await client.get(link.url)
             response.raise_for_status()
         track = parse_track_page(response.text, is_episode="/episode/" in link.url.lower())
