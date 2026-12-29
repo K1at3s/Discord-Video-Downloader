@@ -187,10 +187,13 @@ class RunAndProviderWrapperTests(unittest.IsolatedAsyncioTestCase):
             fut = asyncio.get_running_loop().create_future()
             return await fut
         proc2 = Proc(rc=None)
+        # Like a real process: the output only ends once it is killed.
+        killed = asyncio.Event()
         async def comm():
-            await asyncio.sleep(10)
+            await killed.wait()
             return b"", b"late"
         proc2.communicate = comm
+        proc2.kill = killed.set
         real_wait_for = asyncio.wait_for
         calls = {"n": 0}
         async def fake_wait_for(awaitable, timeout):
@@ -255,15 +258,18 @@ class RunAndProviderWrapperTests(unittest.IsolatedAsyncioTestCase):
         class Proc:
             returncode = None
             killed = False
+            def __init__(self):
+                self.ended = aio.Event()
             async def communicate(self):
                 try:
-                    await aio.sleep(10)
+                    await self.ended.wait()
                 except aio.CancelledError:
                     self.returncode = -9
                     raise
                 return b"", b""
             def kill(self):
                 self.killed = True
+                self.ended.set()
 
         proc = Proc()
         with patch("media_bot.download.asyncio.create_subprocess_exec", AsyncMock(return_value=proc)):
@@ -359,11 +365,14 @@ class RunAndProviderWrapperTests(unittest.IsolatedAsyncioTestCase):
         class Proc:
             returncode = None
             killed = False
+            def __init__(self):
+                self.ended = aio.Event()
             async def communicate(self):
-                await aio.sleep(10)
+                await self.ended.wait()
                 return b"", b""
             def kill(self):
                 self.killed = True
+                self.ended.set()
                 self.returncode = -9
 
         proc = Proc()
