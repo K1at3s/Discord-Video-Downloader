@@ -305,19 +305,10 @@ def register_commands(bot) -> None:
     @tree.command(name=loc("mp3"), description=loc("Herhangi bir video bağlantısından MP3 ses çıkar"))
     @discord.app_commands.describe(baglanti=loc("Desteklenen bir video veya ses bağlantısı"))
     async def mp3(interaction: discord.Interaction, baglanti: str) -> None:
-        import tempfile
-        from pathlib import Path
-        from .discord_support import source_button, upload_limit
-        from .download import DownloadError, download_media
         from .links import parse_link
-        from .maintenance import MAINTENANCE
-        from .video_fit import extract_audio_mp3
-        from .youtube import download_youtube
+        from .mp3 import send_mp3
 
         locale = i18n.locale_code(interaction)
-        if MAINTENANCE.active and interaction.user.id != bot.owner_id:
-            await interaction.response.send_message(MAINTENANCE.message, ephemeral=True)
-            return
         if not bot._command_allowed(interaction):
             await interaction.response.send_message(i18n.t("cooldown", locale), ephemeral=True)
             return
@@ -325,55 +316,14 @@ def register_commands(bot) -> None:
         if link is None:
             await interaction.response.send_message("Desteklenen bir bağlantı bulunamadı.", ephemeral=True)
             return
-        guild_settings = SETTINGS.get(getattr(interaction.guild, "id", 0))
-        if not guild_settings.platform_enabled(link.platform):
-            await interaction.response.send_message(
-                i18n.t("platform_disabled", locale, platform=link.platform.upper()),
-                ephemeral=True,
-            )
-            return
-        await interaction.response.defer()
-        limit_bytes = upload_limit(interaction, bot.upload_bytes)
-        try:
-            async with bot.job_slots.slot(interaction.user.id):
-                with tempfile.TemporaryDirectory(prefix="discord-mp3-") as tmp:
-                    folder = Path(tmp)
-                    if link.platform == "youtube":
-                        audio_path, _ = await download_youtube(
-                            link, folder, "mp3", limit_bytes,
-                            bot.cookie_file, bot.cobalt_url, bot.cobalt_key,
-                        )
-                    else:
-                        files, _ = await download_media(
-                            link, folder, limit_bytes,
-                            bot.cookie_file, bot.cobalt_url, bot.cobalt_key,
-                            bot.gallery_rs_path, user_id=interaction.user.id,
-                        )
-                        video_or_audio = [
-                            p for p in files
-                            if p.suffix.lower() in {".mp3", ".mp4", ".mov", ".webm", ".m4v", ".m4a"}
-                        ]
-                        if not video_or_audio:
-                            await interaction.followup.send("Bu bağlantıda ses çıkarılabilecek video/ses bulunamadı.", ephemeral=True)
-                            return
-                        audio_path = folder / f"{link.platform}_audio.mp3"
-                        if not await extract_audio_mp3(video_or_audio[0], audio_path, limit_bytes):
-                            await interaction.followup.send("MP3 ses çıkarılamadı veya dosya boyutu sınırı aşıyor.", ephemeral=True)
-                            return
-                    with audio_path.open("rb") as fh:
-                        await interaction.followup.send(
-                            file=discord.File(fh, filename=audio_path.name),
-                            view=source_button(link.url),
-                        )
-        except (DownloadError, ValueError) as exc:
-            await interaction.followup.send(f"MP3 alınamadı: {str(exc)[:300]}", ephemeral=True)
-        except Exception:
-            await interaction.followup.send("MP3 çıkarılırken beklenmeyen bir hata oluştu.", ephemeral=True)
+        await send_mp3(bot, interaction, link)
 
     @tree.context_menu(name=loc("Medyayı indir"))
     async def download_from_message(interaction: discord.Interaction, message: discord.Message) -> None:
+        from .discord_support import RequestedMessage
         from .links import find_links
         from .maintenance import MAINTENANCE
+        from .request_gate import channel_allowed, run_link
 
         locale = i18n.locale_code(interaction)
         if MAINTENANCE.active and interaction.user.id != bot.owner_id:
@@ -381,6 +331,9 @@ def register_commands(bot) -> None:
             return
         if not bot._command_allowed(interaction):
             await interaction.response.send_message(i18n.t("cooldown", locale), ephemeral=True)
+            return
+        if not channel_allowed(bot, getattr(interaction.channel, "id", None)):
+            await interaction.response.send_message(i18n.t("channel_not_allowed", locale), ephemeral=True)
             return
         links = find_links(message.content or "", bot.max_links)
         if not links:
@@ -406,8 +359,12 @@ def register_commands(bot) -> None:
         try:
             async with bot.job_slots.slot(interaction.user.id):
                 for link in allowed_links:
-                    await bot._handle_link(message, link)
+                    refusal = await run_link(bot, RequestedMessage(message, interaction.user), link, locale)
+                    if refusal:
+                        await interaction.followup.send(refusal.text, ephemeral=True)
+                        break
         except Exception:
+            LOG.exception("Context menu download failed")
             await interaction.followup.send("İndirme sırasında bir hata oluştu.", ephemeral=True)
 
     @tree.command(name=loc("playlist"), description=loc("YouTube oynatma listesinden ilk birkaç videoyu indir"))
@@ -418,6 +375,7 @@ def register_commands(bot) -> None:
     async def playlist(interaction: discord.Interaction, baglanti: str,
                        adet: discord.app_commands.Range[int, 1, 5] = 3) -> None:
         from .maintenance import MAINTENANCE
+        from .request_gate import channel_allowed, run_link
         from .youtube import fetch_playlist_links
 
         locale = i18n.locale_code(interaction)
@@ -426,6 +384,9 @@ def register_commands(bot) -> None:
             return
         if not bot._command_allowed(interaction):
             await interaction.response.send_message(i18n.t("cooldown", locale), ephemeral=True)
+            return
+        if not channel_allowed(bot, getattr(interaction.channel, "id", None)):
+            await interaction.response.send_message(i18n.t("channel_not_allowed", locale), ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
         links = await fetch_playlist_links(baglanti, limit=int(adet))
@@ -437,8 +398,12 @@ def register_commands(bot) -> None:
         try:
             async with bot.job_slots.slot(interaction.user.id):
                 for link in links:
-                    await bot._handle_link(adapter, link)
+                    refusal = await run_link(bot, adapter, link, locale)
+                    if refusal:
+                        await interaction.followup.send(refusal.text, ephemeral=True)
+                        break
         except Exception:
+            LOG.exception("Playlist download failed")
             await interaction.followup.send("Oynatma listesi işlenirken hata oluştu.", ephemeral=True)
 
     @tree.command(name=loc("altyazi"), description=loc("YouTube videosunun altyazısını/metnini çıkar"))

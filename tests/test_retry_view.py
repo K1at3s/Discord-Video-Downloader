@@ -58,10 +58,21 @@ class RetryViewTests(unittest.IsolatedAsyncioTestCase):
         view._set_disabled(False)
         self.assertFalse(any(item.disabled for item in view.children))
 
+    async def test_retry_obeys_the_burst_limit(self):
+        view = make_view()
+        view.bot.link_burst = SimpleNamespace(allow=lambda _uid: (False, 9))
+        view.bot._handle_link = AsyncMock()
+        send = AsyncMock()
+        await view.retry(SimpleNamespace(user=SimpleNamespace(id=2),
+                                         response=SimpleNamespace(send_message=send)))
+        send.assert_awaited_once()
+        view.bot._handle_link.assert_not_awaited()
+        self.assertFalse(view._in_flight)
+
     async def test_retry_success_and_failure(self):
         view = make_view()
         view.bot._handle_link = AsyncMock(return_value=("success", [Path("a.txt")]))
-        interaction = SimpleNamespace(response=SimpleNamespace(defer=AsyncMock()), message=SimpleNamespace(edit=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
+        interaction = SimpleNamespace(user=SimpleNamespace(id=2), response=SimpleNamespace(defer=AsyncMock()), message=SimpleNamespace(edit=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
         with patch("media_bot.retry_view.REQUESTS.record"):
             await view.retry(interaction)
         interaction.followup.send.assert_awaited()
@@ -69,14 +80,14 @@ class RetryViewTests(unittest.IsolatedAsyncioTestCase):
 
         view2 = make_view()
         view2.bot._handle_link = AsyncMock(return_value=("failure", []))
-        interaction2 = SimpleNamespace(response=SimpleNamespace(defer=AsyncMock()), message=SimpleNamespace(edit=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
+        interaction2 = SimpleNamespace(user=SimpleNamespace(id=2), response=SimpleNamespace(defer=AsyncMock()), message=SimpleNamespace(edit=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
         with patch("media_bot.retry_view.REQUESTS.record"):
             await view2.retry(interaction2)
         interaction2.followup.send.assert_awaited()
 
         view3 = make_view()
         view3.bot._handle_link = AsyncMock(return_value="pending")
-        interaction3 = SimpleNamespace(response=SimpleNamespace(defer=AsyncMock()), message=SimpleNamespace(edit=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
+        interaction3 = SimpleNamespace(user=SimpleNamespace(id=2), response=SimpleNamespace(defer=AsyncMock()), message=SimpleNamespace(edit=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
         with patch("media_bot.retry_view.REQUESTS.record"):
             await view3.retry(interaction3)
         interaction3.followup.send.assert_awaited()

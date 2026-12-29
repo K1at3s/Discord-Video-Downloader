@@ -127,56 +127,15 @@ class _ExtractMp3Button(discord.ui.Button):
             await interaction.response.send_message("MP3 zaten hazırlanıyor.", ephemeral=True)
             return
         self._busy = True
-        import tempfile
-        from .download import DownloadError, download_media
-        from .links import parse_link
-        from .video_fit import extract_audio_mp3
-        from .youtube import download_youtube
-
-        link = parse_link(self.source_url)
-        if link is None:
-            self._busy = False
-            await interaction.response.send_message("Bağlantı desteklenmiyor.", ephemeral=True)
-            return
-        await interaction.response.defer()
-        limit_bytes = upload_limit(interaction, getattr(self.bot, "upload_bytes", 0))
         try:
-            async with self.bot.job_slots.slot(interaction.user.id):
-                with tempfile.TemporaryDirectory(prefix="discord-mp3-") as tmp:
-                    folder = Path(tmp)
-                    if link.platform == "youtube":
-                        audio_path, _ = await download_youtube(
-                            link, folder, "mp3", limit_bytes,
-                            self.bot.cookie_file, self.bot.cobalt_url, self.bot.cobalt_key,
-                        )
-                    else:
-                        files, _ = await download_media(
-                            link, folder, limit_bytes,
-                            self.bot.cookie_file, self.bot.cobalt_url, self.bot.cobalt_key,
-                            self.bot.gallery_rs_path, user_id=interaction.user.id,
-                        )
-                        candidates = [
-                            p for p in files
-                            if p.suffix.lower() in {".mp3", ".mp4", ".mov", ".webm", ".m4v", ".m4a"}
-                        ]
-                        if not candidates:
-                            await interaction.followup.send("Ses çıkarılabilecek video bulunamadı.", ephemeral=True)
-                            return
-                        # Prefer the exact audio file the card was showing (same name).
-                        preferred = [p for p in candidates if p.name == self.audio_name] if self.audio_name else []
-                        audio_path = folder / f"{link.platform}_audio.mp3"
-                        if not await extract_audio_mp3((preferred or candidates)[0], audio_path, limit_bytes):
-                            await interaction.followup.send("MP3 çıkarılamadı veya boyut sınırını aşıyor.", ephemeral=True)
-                            return
-                    with audio_path.open("rb") as fh:
-                        await interaction.followup.send(
-                            file=discord.File(fh, filename=audio_path.name),
-                            view=source_button(link.url),
-                        )
-        except (DownloadError, ValueError) as exc:
-            await interaction.followup.send(f"MP3 alınamadı: {str(exc)[:300]}", ephemeral=True)
-        except Exception:
-            await interaction.followup.send("MP3 çıkarılırken hata oluştu.", ephemeral=True)
+            from .links import parse_link
+            from .mp3 import send_mp3
+
+            link = parse_link(self.source_url)
+            if link is None:
+                await interaction.response.send_message("Bağlantı desteklenmiyor.", ephemeral=True)
+                return
+            await send_mp3(self.bot, interaction, link, audio_name=self.audio_name)
         finally:
             self._busy = False
 
@@ -329,6 +288,20 @@ class InteractionMessage:
         if self.interaction.response.is_done():
             return await self.interaction.followup.send(content=content or None, **kwargs)
         return await self.interaction.response.send_message(content=content or None, **kwargs)
+
+
+class RequestedMessage:
+    """Someone else's message, handled on behalf of the user who asked for it.
+
+    Quotas, buttons and logs belong to that user, not to the original author.
+    """
+
+    def __init__(self, original, author):
+        self.original = original
+        self.author = author
+
+    def __getattr__(self, name):
+        return getattr(self.original, name)
 
 
 class ThreadMessage:

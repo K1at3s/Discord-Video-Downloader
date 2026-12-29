@@ -13,11 +13,12 @@ import discord
 from . import i18n
 from .bot_runtime import _upload_too_large
 from .cancel_view import CancelView
+from .discord_support import RequestedMessage
 from .guild_settings import SETTINGS
 from .job_queue import JOB_QUEUE
 from .links import PostLink
 from .maintenance import MAINTENANCE
-from .request_log import REQUESTS
+from .request_gate import check_request, record_request, unpack_result
 from .retry_view import RetryView
 
 LOG = logging.getLogger("media_bot.bot")
@@ -179,91 +180,15 @@ class OrchestrationMixin:
                     precomputed_bytes: int | None = None
                     started = time.monotonic()
                     guild_settings = SETTINGS.get(getattr(message.guild, "id", 0))
-                    if not guild_settings.platform_enabled(link.platform):
-                        await self._reply(
-                            message,
-                            i18n.t("platform_disabled", locale, platform=link.platform.upper()),
-                        )
-                        REQUESTS.record(
-                            guild_id=getattr(message.guild, "id", None),
-                            guild_name=getattr(message.guild, "name", None),
-                            channel_id=getattr(message.channel, "id", None),
-                            user_id=getattr(message.author, "id", None),
-                            user_name=str(getattr(message.author, "name", message.author)),
-                            platform=link.platform,
-                            url=link.url,
-                            outcome="skipped",
-                            detail="platform_disabled",
-                            elapsed_ms=int((time.monotonic() - started) * 1000),
-                        )
+                    refusal = await check_request(
+                        self, user_id=message.author.id, guild_id=getattr(message.guild, "id", None),
+                        platform=link.platform, locale=locale,
+                    )
+                    if refusal:
+                        await self._reply(message, refusal.text)
+                        record_request(message, link, outcome="skipped",
+                                       detail=refusal.detail, started=started)
                         return
-                    burst = getattr(self, "link_burst", None)
-                    if burst is not None and message.author.id != owner_id:
-                        allowed, wait_s = burst.allow(message.author.id)
-                        if not allowed:
-                            await self._reply(message, f"⏳ Çok hızlı istek gönderdin. {wait_s} saniye sonra tekrar dene.")
-                            REQUESTS.record(
-                                guild_id=getattr(message.guild, "id", None),
-                                guild_name=getattr(message.guild, "name", None),
-                                channel_id=getattr(message.channel, "id", None),
-                                user_id=getattr(message.author, "id", None),
-                                user_name=str(getattr(message.author, "name", message.author)),
-                                platform=link.platform,
-                                url=link.url,
-                                outcome="skipped",
-                                detail="burst",
-                                elapsed_ms=int((time.monotonic() - started) * 1000),
-                            )
-                            return
-                    guild_quota = getattr(self, "guild_quota", None)
-                    guild_id = getattr(message.guild, "id", None)
-                    if guild_quota is not None and guild_id is not None and message.author.id != owner_id:
-                        try:
-                            decision = await guild_quota.aclaim(guild_id)
-                        except Exception:
-                            LOG.exception("Guild quota check failed")
-                        else:
-                            if not decision.allowed:
-                                await self._reply(
-                                    message, i18n.quota_message(decision, locale, scope="guild")
-                                )
-                                REQUESTS.record(
-                                    guild_id=guild_id,
-                                    guild_name=getattr(message.guild, "name", None),
-                                    channel_id=getattr(message.channel, "id", None),
-                                    user_id=getattr(message.author, "id", None),
-                                    user_name=str(getattr(message.author, "name", message.author)),
-                                    platform=link.platform,
-                                    url=link.url,
-                                    outcome="skipped",
-                                    detail="guild_quota",
-                                    elapsed_ms=int((time.monotonic() - started) * 1000),
-                                )
-                                return
-                    quota = getattr(self, "user_quota", None)
-                    if quota is not None and message.author.id != owner_id:
-                        try:
-                            decision = await quota.aclaim(message.author.id)
-                        except Exception:
-                            LOG.exception("User quota check failed")
-                        else:
-                            if not decision.allowed:
-                                await self._reply(
-                                    message, B.i18n.quota_message(decision, locale)
-                                )
-                                REQUESTS.record(
-                                    guild_id=getattr(message.guild, "id", None),
-                                    guild_name=getattr(message.guild, "name", None),
-                                    channel_id=getattr(message.channel, "id", None),
-                                    user_id=getattr(message.author, "id", None),
-                                    user_name=str(getattr(message.author, "name", message.author)),
-                                    platform=link.platform,
-                                    url=link.url,
-                                    outcome="skipped",
-                                    detail="quota",
-                                    elapsed_ms=int((time.monotonic() - started) * 1000),
-                                )
-                                return
                     try:
                         job_id = await asyncio.to_thread(
                             JOB_QUEUE.enqueue,
@@ -278,21 +203,11 @@ class OrchestrationMixin:
                         job_id = None
                     try:
                         result = await self._handle_link(message, link, status_message=status_message)
-                        if isinstance(result, tuple):
-                            outcome, files = result[0], result[1]
-                            for extra in result[2:]:
-                                if isinstance(extra, int) and not isinstance(extra, bool) and not hasattr(extra, "request_id"):
-                                    precomputed_bytes = extra
-                                elif isinstance(extra, str) and extra and not detail:
-                                    detail = extra
-                                elif extra is not None and hasattr(extra, "request_id"):
-                                    pending_target = extra
-                        elif result in {"success", "failure", "pending", "skipped"}:
-                            outcome = result
-                        elif result is None:
-                            outcome = "success"
-                        else:
-                            outcome = "success"
+                        unpacked = unpack_result(result)
+                        outcome, files = unpacked.outcome, unpacked.files or []
+                        detail = unpacked.detail
+                        pending_target = unpacked.pending
+                        precomputed_bytes = unpacked.size
                     except asyncio.CancelledError:
                         outcome = "skipped"
                         detail = "cancelled"
@@ -325,19 +240,9 @@ class OrchestrationMixin:
                             total_bytes = precomputed_bytes
                         else:
                             total_bytes = sum(p.stat().st_size for p in files if p.is_file())
-                        record_id = REQUESTS.record(
-                            guild_id=getattr(message.guild, "id", None),
-                            guild_name=getattr(message.guild, "name", None),
-                            channel_id=getattr(message.channel, "id", None),
-                            user_id=getattr(message.author, "id", None),
-                            user_name=str(getattr(message.author, "name", message.author)),
-                            platform=link.platform,
-                            url=link.url,
-                            outcome=outcome,
-                            detail=detail,
-                            elapsed_ms=elapsed_ms,
-                            file_count=file_count,
-                            bytes=total_bytes,
+                        record_id = record_request(
+                            message, link, outcome=outcome, detail=detail, started=started,
+                            file_count=file_count, size=total_bytes,
                         )
                         if pending_target is not None and record_id:
                             pending_target.request_id = record_id
@@ -450,7 +355,7 @@ class OrchestrationMixin:
             use_reply = True
             if as_reply is not None:
                 use_reply = as_reply
-            elif isinstance(message, discord.Message):
+            elif isinstance(message, (discord.Message, RequestedMessage)):
                 guild = getattr(message, "guild", None)
                 if guild is not None:
                     try:

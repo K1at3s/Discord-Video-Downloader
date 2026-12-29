@@ -32,6 +32,27 @@ from .youtube_view import YoutubeChoiceView
 LOG = logging.getLogger("media_bot.bot")
 
 
+async def reddit_refusal(bot, message, link: PostLink, post: RedditPost | None,
+                         locale: str) -> str | None:
+    """Why a Reddit post may not be shown here, or ``None`` when it may."""
+    from .adult_override import is_approved
+
+    B = __import__("media_bot.bot", fromlist=[""])
+    adult = await B.reddit_adult_status(post)
+    if adult is None and is_approved(link.post_id):
+        # Owner approved this exact post after checking it; treat as SFW.
+        LOG.warning("Reddit post %s passed by owner approval (maturity unverified)", link.post_id)
+        adult = False
+    if adult is None:
+        return i18n.t("adult_unverified" if post else "reddit_lookup_failed", locale)
+    if adult:
+        if not channel_is_nsfw(message.channel):
+            return i18n.t("adult_channel_only", locale)
+        if not await bot.adult_quota.aclaim(message.author.id, istanbul_day()):
+            return i18n.t("adult_daily_limit", locale)
+    return None
+
+
 class LinkHandlersMixin:
     def _youtube_quality(self, message) -> str:
         guild = getattr(message, "guild", None)
@@ -553,28 +574,14 @@ class LinkHandlersMixin:
                    if not link.post_id else Preview())
         subreddit_prefix = re.match(r"^r/[^ ]+ · ", preview.title or "")
         title_hint = (preview.title or "")[subreddit_prefix.end():] if subreddit_prefix else None
-        from .adult_override import is_approved
-        approved_override = is_approved(link.post_id)
         try:
             post = await asyncio.wait_for(B.fetch_reddit_post(link, title_hint), timeout=47)
         except TimeoutError:
             post = None
-        adult = await B.reddit_adult_status(post)
-        if adult is None and approved_override:
-            # Owner approved this exact post after checking it; treat as SFW.
-            LOG.warning("Reddit post %s passed by owner approval (maturity unverified)", link.post_id)
-            adult = False
-        if adult is None:
-            await self._reply(message, i18n.t("adult_unverified", locale))
+        refusal = await reddit_refusal(self, message, link, post, locale)
+        if refusal:
+            await self._reply(message, refusal)
             return "failure", []
-        if adult:
-            if not channel_is_nsfw(message.channel):
-                await self._reply(message, i18n.t("adult_channel_only", locale))
-                return "failure", []
-            day = istanbul_day()
-            if not await self.adult_quota.aclaim(message.author.id, day):
-                await self._reply(message, i18n.t("adult_daily_limit", locale))
-                return "failure", []
         return await B.MediaBot._deliver_reddit(
             self, message, link, post, preview, title_hint,
             status_message=status_message,

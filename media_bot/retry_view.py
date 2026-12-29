@@ -12,6 +12,7 @@ from . import i18n
 from .guild_settings import SETTINGS
 from .links import PostLink
 from .maintenance import MAINTENANCE
+from .request_gate import burst_refusal, unpack_result
 from .request_log import REQUESTS
 
 LOG = logging.getLogger(__name__)
@@ -58,6 +59,9 @@ class RetryView(discord.ui.View):
     async def retry(self, interaction: discord.Interaction) -> None:
         if self._in_flight:
             return
+        if refusal := burst_refusal(self.bot, interaction.user.id):
+            await interaction.response.send_message(refusal.text, ephemeral=True)
+            return
         self._in_flight = True
         await interaction.response.defer()
         self._set_disabled(True)
@@ -92,19 +96,9 @@ class RetryView(discord.ui.View):
                     result = await self.bot._handle_link(self.source_message, self.link)
             else:
                 result = await self.bot._handle_link(self.source_message, self.link)
-            if isinstance(result, tuple):
-                outcome = result[0]
-                files = result[1]
-                if len(result) > 2:
-                    third = result[2]
-                    if isinstance(third, int) and not hasattr(third, "request_id"):
-                        precomputed_bytes = third
-                    else:
-                        pending_target = third
-            elif result in {"success", "failure", "pending", "skipped"}:
-                outcome = result
-            else:
-                outcome = "success"
+            unpacked = unpack_result(result)
+            outcome, files = unpacked.outcome, unpacked.files or []
+            pending_target, precomputed_bytes = unpacked.pending, unpacked.size
         except discord.Forbidden:
             detail = "forbidden"
         except discord.HTTPException as exc:

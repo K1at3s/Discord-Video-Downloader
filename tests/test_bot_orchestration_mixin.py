@@ -128,7 +128,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=settings), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
         bot._handle_link.assert_awaited()
@@ -142,7 +142,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=settings2), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot2.on_message(msg2)
         bot2._handle_link.assert_not_awaited()
@@ -162,7 +162,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
         bot.job_slots.slot = slot
         bot.user_quota = SimpleNamespace(aclaim=AsyncMock(return_value=SimpleNamespace(allowed=False)))
         msg = make_message("https://x.com/u/status/1", author_id=2)
-        with patch("media_bot.bot.find_links", return_value=[link]), patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), patch("media_bot.bot.i18n.t", side_effect=lambda k,*a,**kw:k), patch("media_bot.bot.i18n.quota_message", return_value="quota"), patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=settings), patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+        with patch("media_bot.bot.find_links", return_value=[link]), patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), patch("media_bot.bot.i18n.t", side_effect=lambda k,*a,**kw:k), patch("media_bot.bot.i18n.quota_message", return_value="quota"), patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=settings), patch("media_bot.request_gate.REQUESTS.record", return_value=1), patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
         bot._handle_link.assert_not_awaited()
 
@@ -171,7 +171,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
         bot.job_slots.slot = slot
         bot.guild_quota = SimpleNamespace(aclaim=AsyncMock(return_value=SimpleNamespace(allowed=False)))
         msg = make_message("https://x.com/u/status/1", author_id=2)
-        with patch("media_bot.bot.find_links", return_value=[link]), patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), patch("media_bot.bot.i18n.t", side_effect=lambda k,*a,**kw:k), patch("media_bot.bot.i18n.quota_message", return_value="gquota"), patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=settings), patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+        with patch("media_bot.bot.find_links", return_value=[link]), patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), patch("media_bot.bot.i18n.t", side_effect=lambda k,*a,**kw:k), patch("media_bot.bot.i18n.quota_message", return_value="gquota"), patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=settings), patch("media_bot.request_gate.REQUESTS.record", return_value=1), patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
         bot._handle_link.assert_not_awaited()
 
@@ -194,7 +194,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
             bot.job_slots.slot = slot
             bot._handle_link = AsyncMock(side_effect=exc)
             msg = make_message("https://x.com/u/status/1", author_id=2)
-            with patch("media_bot.bot.find_links", return_value=[link]), patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), patch("media_bot.bot.i18n.t", side_effect=lambda k,*a,**kw:k), patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=settings), patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")), patch("media_bot.bot_orchestration_mixin.RetryView", return_value=SimpleNamespace()):
+            with patch("media_bot.bot.find_links", return_value=[link]), patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), patch("media_bot.bot.i18n.t", side_effect=lambda k,*a,**kw:k), patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=settings), patch("media_bot.request_gate.REQUESTS.record", return_value=1), patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")), patch("media_bot.bot_orchestration_mixin.RetryView", return_value=SimpleNamespace()):
                 await bot.on_message(msg)
             if expect_retry:
                 self.assertTrue(bot._reply.await_count >= 1)
@@ -227,7 +227,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
         bot2.job_slots.slot = slot
         bot2._handle_link = AsyncMock(return_value=("success", []))
         msg2 = make_message("https://x.com/u/status/1 https://x.com/u/status/2", author_id=2)
-        with patch("media_bot.bot.find_links", return_value=[link, link]), patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), patch("media_bot.bot.i18n.t", side_effect=lambda k,*a,**kw:k), patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
+        with patch("media_bot.bot.find_links", return_value=[link, link]), patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), patch("media_bot.bot.i18n.t", side_effect=lambda k,*a,**kw:k), patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), patch("media_bot.request_gate.REQUESTS.record", return_value=1), patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot2.on_message(msg2)
         self.assertEqual(bot2._handle_link.await_count, 2)
 
@@ -276,7 +276,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot.i18n.quota_message", return_value="q"), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
         bot._handle_link.assert_awaited()
@@ -291,7 +291,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot.i18n.quota_message", return_value="q"), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
         bot._handle_link.assert_awaited()
@@ -305,7 +305,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
                  patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
                  patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
                  patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-                 patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+                 patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
                  patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
                 await bot.on_message(msg)
 
@@ -317,7 +317,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             with self.assertRaises(asyncio.CancelledError):
                 await bot.on_message(msg)
@@ -334,7 +334,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
 
@@ -347,7 +347,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
 
@@ -397,7 +397,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
 
@@ -419,7 +419,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
         bot._auto_thread_message.assert_awaited()
@@ -443,7 +443,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
 
@@ -459,7 +459,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
 
@@ -473,7 +473,7 @@ class OrchestrationMixinTests(unittest.IsolatedAsyncioTestCase):
              patch("media_bot.bot.i18n.locale_for_message", return_value="tr"), \
              patch("media_bot.bot.i18n.t", side_effect=lambda k, *a, **kw: k), \
              patch("media_bot.bot_orchestration_mixin.SETTINGS.get", return_value=SimpleNamespace(platform_enabled=lambda p: True, reply_messages=True)), \
-             patch("media_bot.bot_orchestration_mixin.REQUESTS.record", return_value=1), \
+             patch("media_bot.request_gate.REQUESTS.record", return_value=1), \
              patch("media_bot.bot_orchestration_mixin.MAINTENANCE", SimpleNamespace(active=False, message="m")):
             await bot.on_message(msg)
         status.edit.assert_awaited()

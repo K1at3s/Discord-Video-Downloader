@@ -356,6 +356,16 @@ _STRINGS: dict[str, dict[str, str]] = {
         "tr": "Günlük +18 indirme hakkını kullandın. Yeni hak Türkiye saatiyle gece yarısında açılır.",
         "en": "You used today's +18 download allowance. It resets at midnight Turkey time.",
     },
+    "channel_not_allowed": {
+        "tr": "Bot bu kanalda indirme yapacak şekilde ayarlanmamış.",
+        "en": "The bot is not set up to download in this channel.",
+    },
+    "reddit_lookup_failed": {
+        "tr": "Reddit gönderisinin bilgisine ulaşılamadı (bağlantı sorunu ya da silinmiş gönderi). "
+              "+18 durumu doğrulanamadı, bu yüzden gösterilmedi; biraz sonra tekrar dene.",
+        "en": "The Reddit post could not be looked up (connection problem or deleted post). "
+              "Its maturity is unknown, so it was not shown; try again in a moment.",
+    },
     "adult_unverified": {
         "tr": "Reddit gönderisinin +18 durumu doğrulanamadı; güvenlik nedeniyle işlenmedi.",
         "en": "The Reddit post's +18 status could not be verified; it was not processed for safety.",
