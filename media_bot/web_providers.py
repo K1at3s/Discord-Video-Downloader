@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit, urluns
 import httpx
 
 from .direct_providers import _stream, _suffix, allowed_media_url
-from .http import shared_client
+from .http import error_text, shared_client
 from .limits import MAX_MEDIA_ITEMS
 from .links import PostLink
 from .threads_links import CONTENT_HEADERS, _threads_cookies
@@ -1062,7 +1062,7 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
     try:
         # Some networks drop roughly half of the TLS handshakes to these hosts,
         # so a fresh connection usually succeeds where the first one failed.
-        async with shared_client(timeout=httpx.Timeout(15, connect=5), follow_redirects=False,
+        async with shared_client(timeout=httpx.Timeout(15, connect=3), follow_redirects=False,
                                      trust_env=False, headers={"User-Agent": AGENT},
                                      cookies=_threads_cookies(cookie_file) if name == "threads-page" else None,
                                      retries=3, isolated_cookies=stateful_csrf) as client:
@@ -1445,7 +1445,7 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
             elif name == "redditdownloader" and link.platform == "reddit":
                 # This form fetches the post server-side before answering, which
                 # can take longer than the shared web client's read timeout.
-                slow = httpx.Timeout(60, connect=10)
+                slow = httpx.Timeout(60, connect=4)
                 home = await _safe_provider_request(client, "GET", REDDITDOWNLOADER_BASE + "/", REDDITDOWNLOADER_BASE, timeout=slow)
                 home.raise_for_status()
                 token = re.search(r'name="csrf_token" value="([^"]+)"', home.text)
@@ -1486,7 +1486,7 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
             elif name == "snapdouyin" and link.platform == "douyin":
                 # The Laravel form resolves the post server-side; give it the
                 # same generous read budget as the Reddit form.
-                slow = httpx.Timeout(60, connect=10)
+                slow = httpx.Timeout(60, connect=4)
                 home = await _safe_provider_request(client, "GET", SNAPDOUYIN_BASE + "/", SNAPDOUYIN_BASE, timeout=slow)
                 home.raise_for_status()
                 token = re.search(r'name="_token" value="([^"]+)"', home.text)
@@ -1511,8 +1511,8 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 try:
                     markup = await asyncio.to_thread(resolver, link.url.split("?")[0])
                 except Exception as exc:  # curl_cffi has its own error hierarchy
-                    LOG.info("Web provider %s failed for %s: %s", name, link.platform, exc)
-                    return 0, str(exc)[:200]
+                    LOG.info("Web provider %s failed for %s: %s", name, link.platform, error_text(exc))
+                    return 0, error_text(exc)
                 urls = _tiktok_ajax_urls(markup, name)
                 source = name
             else:
@@ -1562,5 +1562,5 @@ async def download_web(name: str, link: PostLink, folder: Path, max_bytes: int,
                 return 0, f"incomplete gallery ({count}/{len(urls)}); media may exceed upload limit"
             return count, ""
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, OverflowError, OSError) as exc:
-        LOG.info("Web provider %s failed for %s: %s", name, link.platform, exc)
-        return 0, str(exc)[:200]
+        LOG.info("Web provider %s failed for %s: %s", name, link.platform, error_text(exc))
+        return 0, error_text(exc)

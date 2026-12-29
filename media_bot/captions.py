@@ -17,6 +17,7 @@ from .direct_providers import _facebook_page, _Meta
 from .http import shared_client
 from .links import PostLink
 from .race import first_success
+from .reddit_block import json_blocked, note_response
 from .reddit_post import fetch_reddit_post
 from .safety import safe_get
 from .threads_links import CONTENT_HEADERS, _threads_cookies
@@ -122,9 +123,10 @@ async def _fetch(link: PostLink, route: str, cookie_file: Path | None = None) ->
             return _clean(info.get("title") or info.get("desc"))
         if route == "reddit":
             post_id = _reddit_id(link.url)
-            if not post_id:
+            if not post_id or json_blocked():
                 return None
             response = await client.get(f"https://www.reddit.com/comments/{post_id}.json", params={"raw_json": "1"})
+            note_response(response)
             response.raise_for_status()
             data = response.json()[0]["data"]["children"][0]["data"]
             title, body = _clean(data.get("title")), _clean(data.get("selftext"))

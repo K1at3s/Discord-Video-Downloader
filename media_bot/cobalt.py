@@ -9,7 +9,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from .http import shared_client
+from .http import error_text, shared_client
 from .limits import MAX_MEDIA_ITEMS
 
 LOG = logging.getLogger(__name__)
@@ -129,4 +129,4 @@ async def download_cobalt(source_url: str, folder: Path, max_bytes: int, api_url
                 return 0, f"incomplete gallery ({count}/{len(items[:MAX_ITEMS])})"
             return count, "" if count else "no uploadable media"
     except (httpx.HTTPError, ValueError, OSError, TypeError) as exc:
-        return 0, str(exc)[:200]
+        return 0, error_text(exc)

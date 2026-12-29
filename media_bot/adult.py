@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .http import shared_client
+from .reddit_block import json_blocked, note_response
 from .reddit_post import ARCTIC, PULLPUSH, RedditPost
 from .sqlite_util import open_db
 
@@ -95,9 +96,10 @@ async def reddit_adult_status(post: RedditPost | None) -> bool | None:
                             break
                 except (httpx.HTTPError, ValueError, TypeError, AttributeError):
                     pass
-        if post.subreddit and re.fullmatch(r"[A-Za-z0-9_]+", post.subreddit):
+        if not json_blocked() and post.subreddit and re.fullmatch(r"[A-Za-z0-9_]+", post.subreddit):
             try:
                 response = await client.get(f"https://www.reddit.com/r/{post.subreddit}/about.json")
+                note_response(response)
                 response.raise_for_status()
                 adult = response.json().get("data", {}).get("over18")
                 if isinstance(adult, bool):

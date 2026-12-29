@@ -35,6 +35,9 @@ EMBEDEZ = "https://embedez.com/api/v1/providers/combined"
 EMBEDEZ_SEARCH = "https://embedez.com/api/v1/providers/search"
 MICROLINK = "https://api.microlink.io/"
 YTDLP_SECONDS = 8
+# yt-dlp needs about 4 s to find out that Reddit blocks this connection. That
+# rarely changes, so do not repeat it for every post.
+YTDLP_BLOCK_SECONDS = 6 * 3600
 EMBEDEZ_SECONDS = 6
 MICROLINK_SECONDS = 15
 TEXT_TTL = 30 * 86400
@@ -42,6 +45,7 @@ TEXT_TTL = 30 * 86400
 EMPTY_TTL = 86400
 
 _cache_path: Path | None = None
+_ytdlp_blocked_until = 0.0
 
 
 def configure_post_cache(path: Path) -> None:
@@ -107,11 +111,25 @@ def _count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _is_block(exc: Exception) -> bool:
+    """Reddit's block page, as opposed to a private or missing post."""
+    # yt-dlp usually reports the page as "authentication is required"; the cause
+    # shows that it got a web page where Reddit's API answers with JSON.
+    cause = (getattr(exc, "exc_info", None) or (None, None))[1]
+    text = str(exc).casefold()
+    return isinstance(cause, json.JSONDecodeError) or ("403" in text and "blocked" in text)
+
+
 async def _from_ytdlp(subreddit: str, post_id: str, url: str) -> RedditPost | None:
+    global _ytdlp_blocked_until
+    if time.monotonic() < _ytdlp_blocked_until:
+        return None
     try:
         info = await asyncio.wait_for(asyncio.to_thread(_ytdlp_info, url), YTDLP_SECONDS)
     except Exception as exc:  # yt-dlp raises many unrelated types
         LOG.debug("Reddit text unavailable via yt-dlp: %s", type(exc).__name__)
+        if _is_block(exc):
+            _ytdlp_blocked_until = time.monotonic() + YTDLP_BLOCK_SECONDS
         return None
     if not isinstance(info, dict) or str(info.get("channel_id", "")).casefold() != subreddit.casefold():
         return None

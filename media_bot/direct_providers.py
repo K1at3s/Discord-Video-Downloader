@@ -14,9 +14,10 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from .http import shared_client
+from .http import error_text, shared_client
 from .limits import MAX_MEDIA_ITEMS
 from .links import PostLink, parse_link
+from .reddit_block import json_blocked, note_response
 from .x_card import fetch_post
 
 LOG = logging.getLogger(__name__)
@@ -571,13 +572,13 @@ async def _prime_weibo_visitor(client: httpx.AsyncClient, link: PostLink, *, for
 async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple[int, str]:
     """Download via one platform-specific API or public-page extractor."""
     try:
-        timeout = httpx.Timeout(30, connect=5)
+        timeout = httpx.Timeout(30, connect=3)
         headers = {"User-Agent": USER_AGENT}
         if link.platform == "weibo":
             # The video CDN answers 403 without a weibo.com Referer.
             headers["Referer"] = "https://weibo.com/"
         async with shared_client(timeout=timeout, follow_redirects=False, trust_env=False,
-                                     headers=headers, retries=2) as client:
+                                     headers=headers, retries=3) as client:
             if link.platform == "x":
                 post = await fetch_post(link.post_id or "", enrich_quotes=False)
                 urls = x_media_urls(post) if post else []
@@ -588,13 +589,22 @@ async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple
                 post_id = next(group for group in match.groups() if group)
                 urls = cached_reddit_media(post_id)
                 if urls is None:
+                    if json_blocked():
+                        return 0, "403 Blocked"
                     response = await client.get(f"https://www.reddit.com/comments/{post_id}.json",
                                                 params={"raw_json": "1"}, timeout=httpx.Timeout(2, connect=1))
+                    note_response(response)
                     response.raise_for_status()
                     payload = response.json()
                     data = payload[0]["data"]["children"][0]["data"]
                     urls = reddit_media_urls(data)
                     remember_reddit_media(post_id, urls)
+                video = re.match(r"https://v\.redd\.it/([A-Za-z0-9]{6,40})/", urls[0][0]) if len(urls) == 1 else None
+                if video:
+                    # The JSON names a picture-only track; the sound is a separate file.
+                    from .web_providers import _vreddit_download
+
+                    return await _vreddit_download(client, video.group(1), folder, max_bytes)
             elif link.platform == "tiktok":
                 response = await client.post("https://www.tikwm.com/api/", data={"url": link.url, "hd": "1"})
                 response.raise_for_status()
@@ -803,8 +813,8 @@ async def download_direct(link: PostLink, folder: Path, max_bytes: int) -> tuple
                 return 0, f"incomplete gallery ({count}/{len(urls[:LIMIT])})"
             return count, "" if count else "no usable media"
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, OSError) as exc:
-        LOG.info("Direct provider failed for %s: %s", link.platform, exc)
-        return 0, str(exc)[:200]
+        LOG.info("Direct provider failed for %s: %s", link.platform, error_text(exc))
+        return 0, error_text(exc)
 
 
 def vx_media_urls(data: dict) -> list[tuple[str, str]]:
@@ -820,8 +830,8 @@ async def download_vxtwitter(post_id: str, folder: Path, max_bytes: int) -> tupl
     if not post_id or not re.fullmatch(r"\d+", post_id):
         return 0, "unsupported X URL"
     try:
-        async with shared_client(timeout=httpx.Timeout(30, connect=5), follow_redirects=False, trust_env=False,
-                                     headers={"User-Agent": USER_AGENT}) as client:
+        async with shared_client(timeout=httpx.Timeout(30, connect=3), follow_redirects=False, trust_env=False,
+                                     headers={"User-Agent": USER_AGENT}, retries=3) as client:
             response = await client.get(f"https://api.vxtwitter.com/i/status/{post_id}")
             response.raise_for_status()
             urls = vx_media_urls(response.json())
@@ -830,7 +840,7 @@ async def download_vxtwitter(post_id: str, folder: Path, max_bytes: int) -> tupl
                 return 0, f"incomplete gallery ({count}/{len(urls)})"
             return count, "" if count else "no usable media"
     except (httpx.HTTPError, ValueError, TypeError, KeyError, OSError) as exc:
-        LOG.info("VxTwitter provider failed: %s", exc)
-        return 0, str(exc)[:200]
+        LOG.info("VxTwitter provider failed: %s", error_text(exc))
+        return 0, error_text(exc)
 
 

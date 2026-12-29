@@ -11,6 +11,7 @@ import httpx
 
 from .http import shared_client
 from .links import PostLink
+from .reddit_block import json_blocked, note_response
 from .safety import ensure_public_url
 
 LOG = logging.getLogger(__name__)
@@ -122,6 +123,8 @@ async def estimate_reddit_media_bytes(link: PostLink, *, timeout: float = 4.0) -
 
 
 async def _estimate_reddit_media_bytes(link: PostLink, *, timeout: float) -> int | None:
+    if json_blocked():
+        return None
     try:
         from .direct_providers import reddit_media_urls, remember_reddit_media
 
@@ -134,6 +137,7 @@ async def _estimate_reddit_media_bytes(link: PostLink, *, timeout: float) -> int
                 f"https://www.reddit.com/comments/{link.post_id}.json",
                 params={"raw_json": "1"},
             )
+            note_response(response)
             response.raise_for_status()
             payload = response.json()
         data = payload[0]["data"]["children"][0]["data"]

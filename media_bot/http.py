@@ -18,6 +18,38 @@ import httpx
 
 _CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, httpx.AsyncClient]] = weakref.WeakKeyDictionary()
 _MAX_CLIENTS = 64
+# Pages and JSON answers only; media is streamed to disk with its own limit.
+MAX_BODY_BYTES = 32 * 1024 * 1024
+
+
+def error_text(exc: BaseException) -> str:
+    """Never empty: httpx leaves many timeout and connection messages blank.
+
+    A blank text used to be read as "this post has no media".
+    """
+    text = str(exc).strip()
+    if not text or isinstance(exc, httpx.TransportError):
+        text = f"{type(exc).__name__}: {text}".rstrip(": ")
+    return text[:200]
+
+
+class _Client(httpx.AsyncClient):
+    """Refuse huge answers: a hosted service must not be able to fill the memory."""
+
+    async def send(self, request: httpx.Request, *, stream: bool = False, **kwargs: Any) -> httpx.Response:
+        response = await super().send(request, stream=True, **kwargs)
+        if stream:
+            return response
+        body = bytearray()
+        try:
+            async for chunk in response.aiter_bytes():
+                body += chunk
+                if len(body) > MAX_BODY_BYTES:
+                    raise httpx.ReadError("response body is too large", request=request)
+        finally:
+            await response.aclose()
+        response._content = bytes(body)  # what Response.aread() does
+        return response
 
 
 def _timeout_key(timeout: Any) -> tuple:
@@ -86,9 +118,9 @@ async def shared_client(*, timeout: Any = 5.0, follow_redirects: bool = False,
         actual_transport = transport
         if actual_transport is None and retries is not None:
             actual_transport = httpx.AsyncHTTPTransport(retries=int(retries))
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=follow_redirects,
-                                     headers=headers, cookies=cookies, trust_env=trust_env,
-                                     transport=actual_transport, **kwargs) as fresh:
+        async with _Client(timeout=timeout, follow_redirects=follow_redirects,
+                           headers=headers, cookies=cookies, trust_env=trust_env,
+                           transport=actual_transport, **kwargs) as fresh:
             yield fresh
         return
     if retries is not None and transport is None:
@@ -111,9 +143,9 @@ async def shared_client(*, timeout: Any = 5.0, follow_redirects: bool = False,
         actual_transport = transport
         if actual_transport is None and retries is not None:
             actual_transport = httpx.AsyncHTTPTransport(retries=int(retries))
-        client = httpx.AsyncClient(timeout=timeout, follow_redirects=follow_redirects,
-                                   headers=headers, cookies=cookies, trust_env=trust_env,
-                                   transport=actual_transport, **kwargs)
+        client = _Client(timeout=timeout, follow_redirects=follow_redirects,
+                         headers=headers, cookies=cookies, trust_env=trust_env,
+                         transport=actual_transport, **kwargs)
         clients[key] = client
     yield client
 

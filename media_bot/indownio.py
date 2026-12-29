@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from .direct_providers import _stream, _suffix, allowed_media_url
-from .http import shared_client
+from .http import error_text, shared_client
 from .limits import MAX_MEDIA_ITEMS
 from .links import PostLink
 from .video_fit import fit_video
@@ -166,7 +166,7 @@ async def resolve_indownio(link: PostLink) -> tuple[int, str]:
         markup, error = await asyncio.to_thread(_resolve, page_for(link.url), link.url)
     except Exception as exc:  # curl_cffi raises its own error hierarchy
         LOG.info("indown.io resolve failed for %s: %s", link.platform, exc)
-        return 0, str(exc)[:200]
+        return 0, error_text(exc)
     if error:
         return 0, error
     urls = indownio_urls(markup, story_id(link.url))
@@ -181,14 +181,14 @@ async def download_indownio(link: PostLink, folder: Path, max_bytes: int) -> tup
         markup, error = await asyncio.to_thread(_resolve, page_for(link.url), link.url)
     except Exception as exc:  # curl_cffi raises its own error hierarchy
         LOG.info("indown.io request failed for %s: %s", link.platform, exc)
-        return 0, str(exc)[:200]
+        return 0, error_text(exc)
     if error:
         return 0, error
     urls = indownio_urls(markup, story_id(link.url))
     if not urls:
         return 0, _message(markup)
-    async with shared_client(timeout=httpx.Timeout(40, connect=10), follow_redirects=False,
-                                 trust_env=False, retries=2) as client:
+    async with shared_client(timeout=httpx.Timeout(40, connect=3), follow_redirects=False,
+                                 trust_env=False, retries=3) as client:
         async def fetch(index: int, url: str, kind: str) -> bool:
             output = folder / f"indownio_{index}{_suffix(url, kind)}"
             if kind == "video":
