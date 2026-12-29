@@ -78,7 +78,7 @@ Görev, `scripts\run-bot-loop.ps1` betiğini çalıştırır. Betik bir mutex il
 
 **Sağlık uç noktası:** `HEALTH_PORT` sıfırdan büyükse `http://127.0.0.1:<port>/healthz` JSON, `http://127.0.0.1:<port>/metrics` Prometheus text format döner. `/healthz`; durum, uptime, sunucu sayısı, gecikme, iş kuyruğu (çalışan/bekleyen/kapasite), boş disk ve eşik, son yedek yaşı, açık devre kesiciler, Cobalt yapılandırması, bakım modu ve çerez sayılarını içerir. Varsayılan kapalıdır; dışarıya açmadan önce güvenlik duvarını ve ters vekili düşünün. İstekler yalnızca `localhost` veya IP adresiyle kabul edilir; ters vekil `Host` başlığını `127.0.0.1` olarak iletmelidir.
 
-**Yedekler:** Bot her `BACKUP_INTERVAL_HOURS` saatte (varsayılan 24) `bot.sqlite3`, `provider_metrics.sqlite3` ve `request_log.sqlite3` dosyalarını `data/backups/<tarih>/` altına `sqlite3.Connection.backup` ile kopyalar; `BACKUP_KEEP` kadar klasör saklar ve `BACKUP_MAX_AGE_DAYS` değerinden eski klasörleri temizler. Geri yükleme için botu durdurun, `data/` içindeki mevcut `.sqlite3` dosyalarını yedekleyin, sonra `scripts/restore_backup.ps1 -BackupDir data/backups/<tarih>` ile seçili yedeği geri kopyalayın. Script çalışırken botun kapalı olduğundan emin olun. SQLite `integrity_check` başarısız olursa bot bakım moduna alınır ve sahibine uyarı gönderilir; ayrıntı için günlükleri kontrol edin.
+**Yedekler:** Bot her `BACKUP_INTERVAL_HOURS` saatte (varsayılan 24) `bot.sqlite3`, `provider_metrics.sqlite3`, `request_log.sqlite3` ve `guild_settings.sqlite3` dosyalarını `data/backups/<tarih>/` altına `sqlite3.Connection.backup` ile kopyalar; `BACKUP_KEEP` kadar klasör saklar ve `BACKUP_MAX_AGE_DAYS` değerinden eski klasörleri temizler. `BACKUP_COPY_DIR` ayarlanırsa her yedek ayrıca oraya (başka bir disk veya eşitlenen klasör) kopyalanır; aynı saklama sınırları orada da geçerlidir ve yalnız botun kendi yedek klasörleri silinir. Kopya kullanıcı adlarını ve paylaşılan bağlantıları içerir. Geri yükleme için botu durdurun, `data/` içindeki mevcut `.sqlite3` dosyalarını yedekleyin, sonra `scripts/restore_backup.ps1 -BackupDir data/backups/<tarih>` ile seçili yedeği geri kopyalayın. Script çalışırken botun kapalı olduğundan emin olun. SQLite `integrity_check` başarısız olursa bot bakım moduna alınır ve sahibine uyarı gönderilir; ayrıntı için günlükleri kontrol edin.
 
 **Çerez uyarısı:** Açılışta `COOKIE_FILE` Netscape biçiminde değilse, süresi dolmuşsa veya 3 gün içinde dolacaksa bot sahibine DM ve günlük uyarısı gönderir.
 
@@ -127,6 +127,7 @@ Görev, `scripts\run-bot-loop.ps1` betiğini çalıştırır. Betik bir mutex il
 | `HEALTH_PORT` | `0` | Sağlık uç noktası portu; `0` kapalı |
 | `BACKUP_ENABLED` | `1` | Günlük SQLite yedeği (`data/backups/`) açık/kapalı |
 | `BACKUP_INTERVAL_HOURS` | `24` | Yedek aralığı (saat) |
+| `BACKUP_COPY_DIR` | *(boş)* | Yedeklerin ikinci kopyası için klasör; üst klasörü var olmalı |
 | `BACKUP_KEEP` | `7` | Saklanan yedek klasörü sayısı |
 | `BACKUP_MAX_AGE_DAYS` | `30` | Bu yaştan eski yedek klasörlerini temizler; `0` kapatır |
 | `DB_VACUUM_HOURS` | `168` | SQLite bakım döngüsünde `VACUUM` aralığı (saat); `0` kapatır, `integrity_check` yine çalışır |
@@ -288,7 +289,7 @@ $env:PYTHONIOENCODING='utf-8'; .\.venv\Scripts\python.exe -m coverage run -m uni
 
 [`pre-commit`](https://pre-commit.com/) isteğe bağlıdır; bir kez `pip install pre-commit` ve `pre-commit install` çalıştırdıktan sonra her commit'te YAML/TOML doğrulaması, büyük dosya kontrolü, boşluk düzeltmesi ve `ruff --fix` uygulanır; her push'tan önce de `ruff` ve tüm testler çalışır, biri geçmezse push durur. Yalnız push kontrolü için `pre-commit install --hook-type pre-push` yeterlidir.
 
-Aynı kontrolü elle çalıştırmak için (testler 4 parça halinde paralel, yaklaşık 40 sn):
+Aynı kontrolü elle çalıştırmak için (testler aynı anda 4 süreçte, yaklaşık 30 sn):
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\check.py

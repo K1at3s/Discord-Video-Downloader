@@ -1,5 +1,9 @@
 # Görevler
 
+> **Not (29 Aralık 2026):** GitHub Actions iş akışları 28 Aralık'ta depodan kaldırıldı (#10).
+> Aşağıda CI, CodeQL, dependency review ve Dependabot'tan söz eden maddeler geçmiş kaydıdır.
+> Kontroller artık yerelde: `scripts/check.py` ve pre-push hook'u.
+
 ## Son tur (temizlik, hız, yeni özellikler) — 18 Aralık 2026
 
 - [x] **Reddit gifv/imaj hostlarında yt-dlp atlaması** — `provider_skip()` artık
@@ -21,10 +25,9 @@
 - [ ] **Yerel Cobalt güncellemesi** — `vendor/cobalt` çalışma ağacında özel Bun
   yamaları ve silinmiş `web/` dizini var; upstream'e güncelleme ayrı bir migrasyon
   işi olarak ertelendi (mevcut kurulum bozulmasın).
-- [ ] **Kalıcı iş kuyruğu / playlist / proaktif sıkıştırma / kişisel `/stats`** —
-  sırasıyla mimari değişiklik, çok dosyalı akış yeniden tasarımı, mevcut 413
-  yeniden kodlama yedeğinin üzerine kurulum ve `/info` ile zaten karşılanan ihtiyaç
-  oldukları için şimdilik ertelendi.
+- [x] **Kalıcı iş kuyruğu / playlist / proaktif sıkıştırma** — sonradan eklendi
+  (`job_queue.py`, `/playlist`, yükleme öncesi sıkıştırma). Kişisel `/stats` ihtiyacını
+  `/info` karşılıyor.
 
 ## Sağlayıcı araştırması on üçüncü tur — 12 Aralık 2026
 
@@ -194,10 +197,10 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
 
 ## CI + benchmark paketi — tamamlandı
 
-- [x] **GitHub Actions CI** — `.github/workflows/ci.yml`: `push`/`pull_request`'te `ruff check` + tam test paketi (`windows-latest`, `ubuntu-latest`, Python 3.12).
+- [x] **GitHub Actions CI** *(28 Aralık 2026'da kaldırıldı.)* — `.github/workflows/ci.yml`: `push`/`pull_request`'te `ruff check` + tam test paketi (`windows-latest`, `ubuntu-latest`, Python 3.12).
 - [x] **Ruff yapılandırması** — `pyproject.toml`: `E` (pycodestyle hataları) ve `F` (pyflakes) kural kümesi; `E501` hariç, `vendor`/`data`/`.venv` hariç.
 - [x] **Benchmark aracı** — `scripts/benchmark.py`: `links.txt` dosyasındaki bağlantıları `download_media` ile ölçer, sağlayıcı/platform bazlı p50/p95 raporu üretir (`rapor.json`). Discord'a bağlanma gerekmez.
-- [x] **Testler** — 252 test geçiyor; CI'de her push'ta çalışır.
+- [x] **Testler** — her push öncesinde `scripts/check.py` ile yerelde çalışır.
 
 ## Sağlayıcı dayanıklılığı — tamamlandı
 
@@ -235,13 +238,13 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
   kullanılabilir; görev iptal edilir ve mesaj güncellenir.
 - [x] **Test/CI genişletmesi** — kart önbelleği, kullanıcı kotası, SSRF kontrolleri,
   hata sınıflandırma, ilerleme biçimlendirme ve dil ayarları için testler eklendi;
-  `ruff check` ve tüm test paketi CI'de çalışmaya devam eder.
+  `ruff check` ve tüm test paketi push öncesinde yerelde çalışır.
 
 ## Hızlı kazanımlar — 19 Kasım 2026
 
 - [x] **Yerelleştirilmiş yardım** — `!yardim` / `!help` artık sunucunun dil ayarına
   göre `i18n.help_text()` kullanıyor; sabit `HELP_TEXT` kaldırıldı.
-- [x] **Güvenlik CI'ı** — `.github/workflows/ci.yml` içinde ayrı `security` işi
+- [x] **Güvenlik CI'ı** *(28 Aralık 2026'da kaldırıldı.)* — `.github/workflows/ci.yml` içinde ayrı `security` işi
   `pip-audit -r requirements.txt` çalıştırıyor. `Pillow>=13,<14` güncellendi,
   kullanılmayan `discord.py[voice]`/PyNaCl bağımlılığı kaldırıldı.
 - [x] **Dependabot** — `.github/dependabot.yml` pip ve GitHub Actions güncellemelerini
@@ -276,9 +279,9 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
   `tests/test_i18n.py` ile doğrulanıyor; yardım metni yeni komutları listeliyor.
 - [x] **Coverage** — CI testleri `coverage run` ile çalışıyor, rapor basılıyor ve
   eşik `%60` (`pyproject.toml`). `requirements-dev.txt` geliştirme araçlarını toplar.
-- [x] **CodeQL** — `.github/workflows/codeql.yml` Python analizini push/PR ve
+- [x] **CodeQL** *(28 Aralık 2026'da kaldırıldı.)* — `.github/workflows/codeql.yml` Python analizini push/PR ve
   haftalık zamanlamayla çalıştırıyor.
-- [x] **Dependency review** — `.github/workflows/dependency-review.yml` PR'larda
+- [x] **Dependency review** *(28 Aralık 2026'da kaldırıldı.)* — `.github/workflows/dependency-review.yml` PR'larda
   yüksek önem dereceli bağımlılık risklerini reddediyor; Dependency graph kapalıyken
   iş sessizce atlanıyor, açıldığında otomatik devreye giriyor.
 
@@ -286,7 +289,7 @@ Aşağıdaki maddeler tamamlandı; her biri testlerle doğrulandı
 
 - [x] **Dependabot PR'ları** — actions ve python bağımlılığı grupları birleştirildi;
   yerel `.venv` yeni sürümlere yükseltilip testler doğrulandı.
-- [x] **CI sertleştirme** — `ci.yml`/`codeql.yml` için `concurrency` (aynı dalda
+- [x] **CI sertleştirme** *(28 Aralık 2026'da kaldırıldı.)* — `ci.yml`/`codeql.yml` için `concurrency` (aynı dalda
   eski çalıştırma iptal), `timeout-minutes` ve kökte `permissions: contents: read`.
 - [x] **Dependency review kapısı** — depo ayarında Dependency graph kapalıyken
   denetim 403 alıyordu; iş artık grafiği yoklayıp yalnızca hazır olduğunda çalışıyor.

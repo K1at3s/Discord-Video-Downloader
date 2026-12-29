@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Failed requests now record why: the reason and what each provider answered ("engellendi", "zaman aşımı", "medya yok") appear in `!hatalar`, the log channel and the request log. A post delivered without its media is marked "medyasız".
+- Request time is split into stages (lookup, download, compression, card, upload), shown in the log channel, `/platform` and the exports.
+- Fixed: a provider that could not be reached was counted as "this post has no media", so its cooldown never started.
+- Fixed: Reddit videos fetched by the `direct` route had no sound.
+- Dropped connections are retried after 2-3 s instead of 4-10 s, the Reddit archives and VxTwitter are retried at all, and Reddit's JSON pages are skipped for 10 minutes once Reddit blocks the connection.
+- Reddit: once yt-dlp is blocked, the text lookup skips it for 6 hours (about 4 s less per post).
+- Security: answers from hosted services are limited to 32 MB in memory.
+- `BACKUP_COPY_DIR` keeps a second copy of every backup on another disk or in a synced folder. Pruning only removes folders the bot named itself.
 - Security: `/mp3`, `/playlist`, "Medyayı indir" and the MP3 button now obey `CHANNEL_IDS`, the user, server and burst limits and maintenance mode, and are logged. `/mp3` applies the Reddit +18 rule. The retry button obeys the burst limit.
 - Security: `.env.example` no longer names an owner. Set `STATS_OWNER_ID` to your own ID; a copy of the old example gave a stranger the owner commands.
 - Security: request log entries only go to a channel of the same server; `/ayar log_kapat:` turns the log off.
@@ -14,7 +22,7 @@
 - Reddit: text that EmbedEZ already returns is used directly, so Microlink's five free daily requests are kept for posts that need them.
 - Reddit: app share links (`/r/<name>/s/<code>`) are resolved to the post first, so the text and maturity fallbacks work for them too.
 - Spotify: the page lookup retries short DNS and connection failures.
-- Added `scripts/check.py` (ruff plus the full suite in parallel) and a pre-push hook that runs it.
+- Added `scripts/check.py` (ruff plus the full suite in parallel, about 30 s) and a pre-push hook that runs it.
 - Tests no longer write to the bot's real log files or need working DNS.
 - X: the media race now starts together with the card metadata lookup instead of after it, the size estimate runs in the background, the card and the `direct` route share one in-flight `fetch_post`, slow metadata sources are dropped 0.8 s after the first answer, and `cdn.syndication.twimg.com` is skipped for 10 minutes after 3 consecutive 401/403/429 answers (metadata ~4.5 s → ~0.9 s).
 - Streaming provider races start routes 0.5 s apart (`STREAM_RACE_STAGGER`), so a fast winner no longer means every provider downloads the same files.
