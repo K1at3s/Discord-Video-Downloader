@@ -1,3 +1,4 @@
+import logging
 import os
 import tempfile
 import time
@@ -92,8 +93,17 @@ class BotRuntimeTests(unittest.TestCase):
             tf.tempdir = orig
 
     def test_configure_logging_no_file(self):
-        with patch.dict(os.environ, {"LOG_FILE": "off", "LOG_FORMAT": "json"}):
-            _configure_logging()
+        # Both files off and handlers restored: otherwise every later test in
+        # this process writes its fake errors to the bot's real logs.
+        root = logging.getLogger()
+        old_handlers, old_level = list(root.handlers), root.level
+        try:
+            with patch.dict(os.environ, {"LOG_FILE": "off", "ERROR_LOG_FILE": "off", "LOG_FORMAT": "json"}):
+                _configure_logging()
+                self.assertFalse(any(isinstance(h, logging.FileHandler) for h in root.handlers))
+        finally:
+            root.handlers[:] = old_handlers
+            root.setLevel(old_level)
 
 
 class CaptionsAndIndownioTests(unittest.TestCase):

@@ -283,6 +283,7 @@ class OwnerEnvLoadTests(unittest.TestCase):
 class VRedditRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_vreddit_muxes_best_available_rendition_with_audio(self):
         import tempfile
+        from contextlib import asynccontextmanager
 
         from media_bot import web_providers
         from media_bot.links import PostLink
@@ -307,12 +308,17 @@ class VRedditRouteTests(unittest.IsolatedAsyncioTestCase):
             async def get(self, *_a, **_k):
                 return Resp()
 
+        @asynccontextmanager
+        async def fake_client(**_k):
+            yield Client()
+
         async def fake_mux(video, audio, output):
             output.write_bytes(b"muxed")
             return audio is not None
 
         link = PostLink("reddit", "https://www.reddit.com/r/x/comments/1ys2mcy/t/", "1ys2mcy")
         with patch.object(web_providers, "_stream", side_effect=fake_stream), \
+             patch.object(web_providers, "shared_client", fake_client), \
              patch.object(web_providers, "_mux_video_audio", side_effect=fake_mux):
             code, error = await web_providers.download_web("vreddit", link, folder, 10_000_000)
         self.assertEqual((code, error), (1, ""))

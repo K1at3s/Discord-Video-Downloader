@@ -65,7 +65,9 @@ class SizesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_length_from_headers({"content-range": "bytes 0-0/456"}), 456)
         self.assertIsNone(_length_from_headers({"content-range": "bytes */*"}))
 
-    async def test_head_size_branches(self):
+    @patch("media_bot.safety.socket.getaddrinfo",
+           return_value=[(2, 1, 6, "", ("93.184.216.34", 0))])  # no real DNS lookup
+    async def test_head_size_branches(self, _lookup):
         client = FakeClient([FakeResponse(200, {"content-length": "10"})])
         self.assertEqual(await _head_size(client, "https://example.com/a.mp4"), 10)
 
