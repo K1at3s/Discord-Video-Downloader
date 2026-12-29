@@ -1,9 +1,9 @@
 """Reddit post text for posts the public archives do not have.
 
 yt-dlp is asked first; it works wherever Reddit does not block the connection.
-Otherwise EmbedEZ supplies the title and maturity flag and Microlink the text.
-Both are keyless. Microlink allows very few free requests a day, so results are
-kept in the bot database.
+Otherwise EmbedEZ supplies the title, the maturity flag and usually the text;
+Microlink is asked only for text EmbedEZ left out. Both are keyless. Microlink
+allows very few free requests a day, so results are kept in the bot database.
 """
 
 from __future__ import annotations
@@ -129,8 +129,16 @@ async def _from_ytdlp(subreddit: str, post_id: str, url: str) -> RedditPost | No
                       over_18=age_limit == 18)
 
 
+# On link posts EmbedEZ describes the linked site instead of quoting the post,
+# and closes with that site's address as both target and label.
+_SITE_PREVIEW = re.compile(r'<a href="https?://(?:www\.)?([^"/]+)[^"]*">\s*(?:https?://)?(?:www\.)?\1[^<]*</a>\s*$')
+
+
 async def _from_embedez(client: httpx.AsyncClient, subreddit: str, url: str) -> RedditPost | None:
-    """Title, author and maturity flag. Anything unexpected means unknown."""
+    """Title, author, maturity flag and, when offered, the text.
+
+    Anything unexpected means unknown.
+    """
     try:
         response = await client.get(EMBEDEZ, params={"q": url},
                                     timeout=httpx.Timeout(EMBEDEZ_SECONDS, connect=4))
@@ -141,11 +149,13 @@ async def _from_embedez(client: httpx.AsyncClient, subreddit: str, url: str) -> 
         head = re.fullmatch(r"Posted in r/([A-Za-z0-9_]+) by u/([A-Za-z0-9_-]+)",
                             re.sub(r"<[^>]+>", "", first))
         adult = preview["adult"]
+        markup = preview.get("description")
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         return None
     if not head or not title.strip() or not isinstance(adult, bool) or head[1].casefold() != subreddit.casefold():
         return None
-    return RedditPost(unescape(title).strip(), "", subreddit, head[2], url, over_18=adult)
+    body = "" if not isinstance(markup, str) or _SITE_PREVIEW.search(markup) else _plain_text(markup)
+    return RedditPost(unescape(title).strip(), body, subreddit, head[2], url, over_18=adult)
 
 
 class _Text(HTMLParser):
@@ -242,9 +252,10 @@ async def fetch_fallback(link: PostLink, subreddit: str) -> RedditPost | None:
         post = await _from_embedez(client, subreddit, url)
         if post is None:
             return None
-        body = await _microlink_text(client, url)
-    if body is None:
-        return post
-    post = replace(post, body=body)
+        if not post.body:
+            body = await _microlink_text(client, url)
+            if body is None:
+                return post
+            post = replace(post, body=body)
     await asyncio.to_thread(_store, post_id, post)
     return post

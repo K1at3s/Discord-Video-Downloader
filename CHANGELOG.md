@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reddit: text that EmbedEZ already returns is used directly, so Microlink's five free daily requests are kept for posts that need them.
 - Reddit: app share links (`/r/<name>/s/<code>`) are resolved to the post first, so the text and maturity fallbacks work for them too.
 - Spotify: the page lookup retries short DNS and connection failures.
 - Added `scripts/check.py` (ruff plus the full suite in parallel) and a pre-push hook that runs it.

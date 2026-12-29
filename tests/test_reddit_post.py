@@ -76,6 +76,7 @@ class RedditFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         self.seen = []
         self.adult = False
+        self.description = ""
         self.share = httpx.Response(403)
         self.search = None
         self.heading = "Posted in r/hackios by u/someone<br>Post title"
@@ -91,7 +92,7 @@ class RedditFallbackTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(200, json={"success": True, "data": {"originalUrl": self.search}})
             if request.url.host == "embedez.com":
                 return httpx.Response(200, json={"success": True, "data": {"preview": {
-                    "title": self.heading, "adult": self.adult}}})
+                    "title": self.heading, "adult": self.adult, "description": self.description}}})
             if request.url.host == "api.microlink.io":
                 return self.microlink
             return httpx.Response(503)
@@ -152,6 +153,18 @@ class RedditFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.share = httpx.Response(301, headers={"location": "https://evil.example/r/hackios/comments/1ys2mcy/"})
         self.search = "https://www.reddit.com/r/other/comments/1ys2mcy"
         self.assertIsNone(await fetch_reddit_post(parse_link("https://www.reddit.com/r/hackios/s/AbCdEf1234")))
+
+    async def test_embedez_text_spends_no_microlink_request(self):
+        self.description = 'Hi <a href="/r/hackios/">r/hackios</a> &amp; all<br><br>Edit: fixed'
+        post = await fetch_reddit_post(self.link)
+        self.assertEqual(post.body, "Hi r/hackios & all\n\nEdit: fixed")
+        self.assertNotIn("api.microlink.io", self.seen)
+
+    async def test_linked_site_description_is_not_shown_as_the_post_text(self):
+        self.description = ('A plugin. - someone/tool<br><a href="https://github.com/someone/tool">'
+                            'github.com/someone/tool</a>')
+        post = await fetch_reddit_post(self.link)
+        self.assertTrue(post.body.startswith("First & second"))
 
     async def test_used_up_quota_keeps_title_and_is_retried(self):
         self.microlink = httpx.Response(429)
