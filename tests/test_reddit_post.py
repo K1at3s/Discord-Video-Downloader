@@ -35,6 +35,7 @@ class RedditArchiveFallbackTests(unittest.IsolatedAsyncioTestCase):
         client_type = httpx.AsyncClient
 
         def client_factory(**kwargs):
+            kwargs.pop("retries", None)
             return client_type(transport=httpx.MockTransport(respond), **kwargs)
 
         link = parse_link("https://www.reddit.com/r/opencode/comments/1xuc834/post/")
@@ -58,6 +59,7 @@ class RedditArchiveFallbackTests(unittest.IsolatedAsyncioTestCase):
         client_type = httpx.AsyncClient
 
         def client_factory(**kwargs):
+            kwargs.pop("retries", None)
             return client_type(transport=httpx.MockTransport(respond), **kwargs)
 
         link = parse_link("https://www.reddit.com/r/opencode/s/ykPZRiQsc9")
@@ -74,6 +76,8 @@ class RedditFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         self.seen = []
         self.adult = False
+        self.share = httpx.Response(403)
+        self.search = None
         self.heading = "Posted in r/hackios by u/someone<br>Post title"
         self.microlink = httpx.Response(200, json={"status": "success", "data": {
             "body": "<p>First &amp; second</p>\n\n<p>Issues:<br>\n- one<br>\n- two</p>"}})
@@ -81,6 +85,10 @@ class RedditFallbackTests(unittest.IsolatedAsyncioTestCase):
 
         def respond(request: httpx.Request) -> httpx.Response:
             self.seen.append(request.url.host)
+            if request.url.host == "www.reddit.com":
+                return self.share
+            if request.url.path.endswith("/search"):
+                return httpx.Response(200, json={"success": True, "data": {"originalUrl": self.search}})
             if request.url.host == "embedez.com":
                 return httpx.Response(200, json={"success": True, "data": {"preview": {
                     "title": self.heading, "adult": self.adult}}})
@@ -89,6 +97,7 @@ class RedditFallbackTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(503)
 
         def client_factory(**kwargs):
+            kwargs.pop("retries", None)
             return client_type(transport=httpx.MockTransport(respond), **kwargs)
 
         self.ytdlp = OSError("blocked")
@@ -126,6 +135,23 @@ class RedditFallbackTests(unittest.IsolatedAsyncioTestCase):
                         '<a href="https://reddit.com/user/some-one">u/some-one</a><br>A &amp; B')
         post = await fetch_reddit_post(self.link)
         self.assertEqual((post.title, post.author), ("A & B", "some-one"))
+
+    async def test_share_link_uses_the_same_fallbacks(self):
+        self.share = httpx.Response(301, headers={"location":
+            "https://www.reddit.com/r/hackios/comments/1ys2mcy/post/?share_id=x"})
+        post = await fetch_reddit_post(parse_link("https://www.reddit.com/r/hackios/s/AbCdEf1234"))
+        self.assertEqual(post.url, "https://www.reddit.com/r/hackios/comments/1ys2mcy/")
+        self.assertTrue(post.body.startswith("First & second"))
+
+    async def test_share_link_resolves_when_reddit_blocks_the_redirect(self):
+        self.search = "https://www.reddit.com/r/hackios/comments/1ys2mcy"
+        post = await fetch_reddit_post(parse_link("https://www.reddit.com/r/hackios/s/AbCdEf1234"))
+        self.assertEqual(post.title, "Post title")
+
+    async def test_share_link_to_another_place_is_ignored(self):
+        self.share = httpx.Response(301, headers={"location": "https://evil.example/r/hackios/comments/1ys2mcy/"})
+        self.search = "https://www.reddit.com/r/other/comments/1ys2mcy"
+        self.assertIsNone(await fetch_reddit_post(parse_link("https://www.reddit.com/r/hackios/s/AbCdEf1234")))
 
     async def test_used_up_quota_keeps_title_and_is_retried(self):
         self.microlink = httpx.Response(429)

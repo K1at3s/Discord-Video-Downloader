@@ -25,13 +25,14 @@ import httpx
 import yt_dlp
 
 from .http import shared_client
-from .links import PostLink
-from .reddit_post import USER_AGENT, RedditPost
+from .links import PostLink, parse_link
+from .reddit_post import USER_AGENT, RedditPost, _subreddit
 from .sqlite_util import open_db
 
 LOG = logging.getLogger(__name__)
 
 EMBEDEZ = "https://embedez.com/api/v1/providers/combined"
+EMBEDEZ_SEARCH = "https://embedez.com/api/v1/providers/search"
 MICROLINK = "https://api.microlink.io/"
 YTDLP_SECONDS = 8
 EMBEDEZ_SECONDS = 6
@@ -131,7 +132,8 @@ async def _from_ytdlp(subreddit: str, post_id: str, url: str) -> RedditPost | No
 async def _from_embedez(client: httpx.AsyncClient, subreddit: str, url: str) -> RedditPost | None:
     """Title, author and maturity flag. Anything unexpected means unknown."""
     try:
-        response = await client.get(EMBEDEZ, params={"q": url}, timeout=EMBEDEZ_SECONDS)
+        response = await client.get(EMBEDEZ, params={"q": url},
+                                    timeout=httpx.Timeout(EMBEDEZ_SECONDS, connect=4))
         response.raise_for_status()
         preview = response.json()["data"]["preview"]
         # The first line is sometimes plain and sometimes wraps both names in links.
@@ -179,7 +181,7 @@ def _plain_text(markup: str) -> str:
 async def _microlink_text(client: httpx.AsyncClient, url: str) -> str | None:
     """Post text, "" for a post without any, None when the lookup failed."""
     try:
-        response = await client.get(MICROLINK, timeout=MICROLINK_SECONDS, params={
+        response = await client.get(MICROLINK, params={
             "url": url, "data.body.selector": "article > div.md", "data.body.attr": "html"})
         response.raise_for_status()
         payload = response.json()
@@ -189,6 +191,32 @@ async def _microlink_text(client: httpx.AsyncClient, url: str) -> str | None:
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         return None
     return _plain_text(markup) if isinstance(markup, str) else ""
+
+
+async def resolve_share_link(client: httpx.AsyncClient, link: PostLink,
+                             subreddit: str) -> PostLink | None:
+    """Turn an app share link (/r/<name>/s/<code>) into the post it points to."""
+    async def from_reddit() -> str | None:
+        # The redirect target is only read, never followed.
+        response = await client.get(link.url)
+        return response.headers.get("location") if response.is_redirect else None
+
+    async def from_embedez() -> str | None:
+        response = await client.get(EMBEDEZ_SEARCH, params={"q": link.url})
+        response.raise_for_status()
+        return response.json()["data"]["originalUrl"]
+
+    for route in (from_reddit, from_embedez):
+        try:
+            target = await route()
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            LOG.debug("Reddit share link lookup failed: %s", type(exc).__name__)
+            continue
+        found = parse_link(target) if isinstance(target, str) else None
+        if (found and found.platform == "reddit" and found.post_id
+                and (_subreddit(found) or "").casefold() == subreddit.casefold()):
+            return found
+    return None
 
 
 async def cached_post(link: PostLink, subreddit: str) -> RedditPost | None:
@@ -207,7 +235,7 @@ async def fetch_fallback(link: PostLink, subreddit: str) -> RedditPost | None:
         await asyncio.to_thread(_store, post_id, post)
         return post
     async with shared_client(timeout=httpx.Timeout(MICROLINK_SECONDS, connect=4),
-                             follow_redirects=False, trust_env=False,
+                             follow_redirects=False, trust_env=False, retries=2,
                              headers={"User-Agent": USER_AGENT}) as client:
         # Without a maturity flag the bot refuses the post, so do not spend a
         # Microlink request on it.

@@ -18,6 +18,7 @@ ARCTIC = "https://arctic-shift.photon-reddit.com"
 PULLPUSH = "https://api.pullpush.io/reddit/search/submission/"
 TIMEOUT = httpx.Timeout(8, connect=4)
 ARCHIVE_SECONDS = 6
+SHARE_LINK_SECONDS = 12
 USER_AGENT = "DiscordMediaBot/1.0 (public Reddit post text)"
 
 
@@ -85,11 +86,19 @@ async def fetch_reddit_post(link: PostLink, title_hint: str | None = None) -> Re
     subreddit = _subreddit(link)
     if not subreddit:
         return None
-    from .reddit_fallback import cached_post, fetch_fallback
+    from .reddit_fallback import cached_post, fetch_fallback, resolve_share_link
+    headers = {"User-Agent": USER_AGENT}
+    if not link.post_id:
+        async with shared_client(timeout=TIMEOUT, follow_redirects=False, trust_env=False,
+                                 headers=headers, retries=2) as client:
+            try:
+                link = await asyncio.wait_for(
+                    resolve_share_link(client, link, subreddit), SHARE_LINK_SECONDS) or link
+            except TimeoutError:
+                pass
     cached = await cached_post(link, subreddit)
     if cached:
         return cached
-    headers = {"User-Agent": USER_AGENT}
     async with shared_client(timeout=TIMEOUT, follow_redirects=False,
                                  trust_env=False, headers=headers) as client:
         async def archive(route: str) -> RedditPost | None:

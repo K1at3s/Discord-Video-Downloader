@@ -556,7 +556,7 @@ class LinkHandlersMixin:
         from .adult_override import is_approved
         approved_override = is_approved(link.post_id)
         try:
-            post = await asyncio.wait_for(B.fetch_reddit_post(link, title_hint), timeout=35)
+            post = await asyncio.wait_for(B.fetch_reddit_post(link, title_hint), timeout=47)
         except TimeoutError:
             post = None
         adult = await B.reddit_adult_status(post)
