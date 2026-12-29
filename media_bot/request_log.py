@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .sqlite_util import open_db
+from .trace import format_stages
 
 LOG = logging.getLogger(__name__)
 OUTCOMES = {"success", "failure", "pending", "skipped"}
@@ -164,7 +165,8 @@ class RequestLog:
                 "outcome TEXT NOT NULL, detail TEXT, "
                 "elapsed_ms INTEGER NOT NULL DEFAULT 0, "
                 "file_count INTEGER NOT NULL DEFAULT 0, "
-                "bytes INTEGER NOT NULL DEFAULT 0)"
+                "bytes INTEGER NOT NULL DEFAULT 0, "
+                "stages TEXT NOT NULL DEFAULT '')"
             )
             # Migrate older databases that predate the stats columns or explicit id PK.
             columns = {row[1] for row in db.execute("PRAGMA table_info(request_log)")}
@@ -172,6 +174,7 @@ class RequestLog:
                 ("elapsed_ms", "INTEGER NOT NULL DEFAULT 0"),
                 ("file_count", "INTEGER NOT NULL DEFAULT 0"),
                 ("bytes", "INTEGER NOT NULL DEFAULT 0"),
+                ("stages", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE request_log ADD COLUMN {name} {definition}")
@@ -185,14 +188,15 @@ class RequestLog:
                     "outcome TEXT NOT NULL, detail TEXT, "
                     "elapsed_ms INTEGER NOT NULL DEFAULT 0, "
                     "file_count INTEGER NOT NULL DEFAULT 0, "
-                    "bytes INTEGER NOT NULL DEFAULT 0)"
+                    "bytes INTEGER NOT NULL DEFAULT 0, "
+                    "stages TEXT NOT NULL DEFAULT '')"
                 )
                 db.execute(
                     "INSERT INTO request_log_new "
                     "(id, at, guild_id, guild_name, channel_id, user_id, user_name, "
-                    "platform, url, outcome, detail, elapsed_ms, file_count, bytes) "
+                    "platform, url, outcome, detail, elapsed_ms, file_count, bytes, stages) "
                     "SELECT rowid, at, guild_id, guild_name, channel_id, user_id, user_name, "
-                    "platform, url, outcome, detail, elapsed_ms, file_count, bytes FROM request_log"
+                    "platform, url, outcome, detail, elapsed_ms, file_count, bytes, stages FROM request_log"
                 )
                 db.execute("DROP TABLE request_log")
                 db.execute("ALTER TABLE request_log_new RENAME TO request_log")
@@ -223,13 +227,15 @@ class RequestLog:
         elapsed_ms: int = 0,
         file_count: int = 0,
         bytes: int = 0,
+        stages: dict[str, int] | None = None,
     ) -> int | None:
         """Store one request row and return its id (for later updates)."""
         if outcome not in OUTCOMES:
             outcome = "failure"
         LOG.info(
-            "request_log guild=%s user=%s platform=%s outcome=%s files=%d bytes=%d elapsed_ms=%d url=%s detail=%s",
+            "request_log guild=%s user=%s platform=%s outcome=%s files=%d bytes=%d elapsed_ms=%d stages=%s url=%s detail=%s",
             guild_id, user_id, platform, outcome, file_count, bytes, elapsed_ms,
+            json.dumps(stages or {}, separators=(",", ":")),
             url if self.store_url else "-", (detail or "")[:200],
         )
         if self.path is None:
@@ -240,8 +246,8 @@ class RequestLog:
                 cursor = db.execute(
                     "INSERT INTO request_log "
                     "(at, guild_id, guild_name, channel_id, user_id, user_name, "
-                    "platform, url, outcome, detail, elapsed_ms, file_count, bytes) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "platform, url, outcome, detail, elapsed_ms, file_count, bytes, stages) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         time.time(),
                         guild_id,
@@ -256,6 +262,7 @@ class RequestLog:
                         max(0, int(elapsed_ms)),
                         max(0, int(file_count)),
                         max(0, int(bytes)),
+                        json.dumps(stages) if stages else "",
                     ),
                 )
                 return int(cursor.lastrowid) if cursor.lastrowid else None
@@ -272,6 +279,7 @@ class RequestLog:
         elapsed_ms: int | None = None,
         file_count: int | None = None,
         bytes: int | None = None,
+        stages: dict[str, int] | None = None,
     ) -> bool:
         """Update an existing row, e.g. link a pending YouTube choice to its result."""
         if self.path is None or not record_id:
@@ -295,6 +303,9 @@ class RequestLog:
         if bytes is not None:
             fields.append("bytes = ?")
             params.append(max(0, int(bytes)))
+        if stages:
+            fields.append("stages = ?")
+            params.append(json.dumps(stages))
         if not fields:
             return False
         try:
@@ -360,12 +371,12 @@ class RequestLog:
         with self._lock, closing(open_db(self.path, timeout=5)) as db:
             rows = db.execute(
                 "SELECT at, guild_id, guild_name, channel_id, user_id, user_name, "
-                f"platform, url, outcome, detail, elapsed_ms, file_count, bytes "
+                f"platform, url, outcome, detail, elapsed_ms, file_count, bytes, stages "
                 f"FROM request_log {where} ORDER BY at",
                 tuple(params),
             ).fetchall()
         keys = ("at", "guild_id", "guild_name", "channel_id", "user_id", "user_name",
-                "platform", "url", "outcome", "detail", "elapsed_ms", "file_count", "bytes")
+                "platform", "url", "outcome", "detail", "elapsed_ms", "file_count", "bytes", "stages")
         return [dict(zip(keys, row)) for row in rows]
 
     def export_csv(self, path: Path, *, hours: int | None = None, user_id: int | None = None) -> int:
@@ -374,7 +385,7 @@ class RequestLog:
         with path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()) if rows else [
                 "at", "guild_id", "guild_name", "channel_id", "user_id", "user_name",
-                "platform", "url", "outcome", "detail", "elapsed_ms", "file_count", "bytes",
+                "platform", "url", "outcome", "detail", "elapsed_ms", "file_count", "bytes", "stages",
             ])
             writer.writeheader()
             for row in rows:
@@ -498,7 +509,7 @@ class RequestLog:
         out: dict = {
             "total": 0, "success": 0, "failure": 0, "pending": 0, "skipped": 0,
             "files": 0, "bytes": 0, "avg_ms": 0, "last_at": None, "users": 0, "guilds": 0,
-            "top_users": [],
+            "top_users": [], "stages": {},
         }
         if self.path is None:
             return out
@@ -512,6 +523,7 @@ class RequestLog:
             ).fetchone()
             out["users"] = int(row[0] or 0) if row else 0
             out["guilds"] = int(row[1] or 0) if row else 0
+            out["stages"] = self._average_stages(db, platform, cutoff)
             out["top_users"] = [
                 {"user_id": int(user_id), "name": str(name or user_id), "total": int(total or 0)}
                 for user_id, name, total in db.execute(
@@ -522,6 +534,25 @@ class RequestLog:
                 )
             ]
         return out
+
+    @staticmethod
+    def _average_stages(db: sqlite3.Connection, platform: str, cutoff: float) -> dict[str, int]:
+        """Average milliseconds per stage over the successful requests that have them."""
+        sums: dict[str, int] = {}
+        count = 0
+        for (raw,) in db.execute(
+            "SELECT stages FROM request_log WHERE platform = ? AND at >= ? "
+            "AND outcome = 'success' AND stages != ''", (platform, cutoff),
+        ):
+            try:
+                values = {str(name): int(ms) for name, ms in json.loads(raw).items()}
+            except (ValueError, TypeError, AttributeError):
+                continue
+            count += 1
+            for name, ms in values.items():
+                sums[name] = sums.get(name, 0) + ms
+        return dict(sorted(((name, total // count) for name, total in sums.items()),
+                           key=lambda item: item[1], reverse=True))
 
     def format_platform(self, platform: str, hours: int = 24) -> str:
         key = resolve_platform(platform)
@@ -550,6 +581,8 @@ class RequestLog:
             f"👥 Kullanıcı: {s['users']} · 🗂️ Sunucu: {s['guilds']}",
             f"🕒 Son işlem: {_human_date(s['last_at'])}",
         ])
+        if s["stages"]:
+            lines.append(f"⏱️ Sürenin dağılımı: {format_stages(s['stages'], 5)}")
         if s["top_users"]:
             lines.append("")
             lines.append("En çok kullananlar")

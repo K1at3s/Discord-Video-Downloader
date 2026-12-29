@@ -20,6 +20,7 @@ from .links import PostLink
 from .maintenance import MAINTENANCE
 from .request_gate import check_request, record_request, unpack_result
 from .retry_view import RetryView
+from .trace import current_stages, described, fail, format_stages, stage, traced
 
 LOG = logging.getLogger("media_bot.bot")
 
@@ -171,6 +172,7 @@ class OrchestrationMixin:
                     self, status_notice, message, locale
                 )
 
+                @traced
                 async def process_link(link: PostLink, status_message: discord.Message | None) -> None:
                     nonlocal cancelled
                     outcome = "failure"
@@ -228,8 +230,9 @@ class OrchestrationMixin:
                             await self._reply(message, B.i18n.t("discord_upload_failed", locale))
                         outcome = "failure"
                         detail = f"http:{exc.status}"
-                    except Exception:
+                    except Exception as exc:
                         LOG.exception("Unexpected error processing %s", link.platform)
+                        fail(type(exc).__name__)
                         await self._reply(message, B.i18n.t("unexpected_error", locale))
                         outcome = "failure"
                         detail = "exception"
@@ -265,7 +268,8 @@ class OrchestrationMixin:
                             try:
                                 await self._send_log_entry(
                                     log_channel_id, message, link,
-                                    outcome, detail, elapsed_ms, file_count, total_bytes,
+                                    outcome, described(outcome, detail), elapsed_ms, file_count,
+                                    total_bytes, stages=current_stages(),
                                 )
                             except (discord.HTTPException, AttributeError, TypeError):
                                 pass
@@ -347,6 +351,8 @@ class OrchestrationMixin:
                           as_reply: bool | None = None,
                           spoiler: bool = False) -> discord.Message:
         with ExitStack() as stack:
+            if files:
+                stack.enter_context(stage("upload"))
             attachments = []
             for path in files or []:
                 attachment = discord.File(path, filename=path.name, spoiler=spoiler)
@@ -376,7 +382,7 @@ class OrchestrationMixin:
 
     async def _send_log_entry(self, channel_id: int, message, link, outcome: str,
                               detail: str, elapsed_ms: int, file_count: int,
-                              total_bytes: int) -> None:
+                              total_bytes: int, stages: dict[str, int] | None = None) -> None:
         # Only this guild's own channels: the setting is a plain ID, and looking
         # it up globally would let one server write into another server's channel.
         channel = guild_channel(getattr(message, "guild", None), channel_id)
@@ -389,8 +395,11 @@ class OrchestrationMixin:
             description=link.url[:500],
         )
         if detail:
-            embed.add_field(name="Detay", value=detail[:200], inline=True)
-        embed.add_field(name="Süre", value=f"{elapsed_ms / 1000:.1f} sn", inline=True)
+            embed.add_field(name="Detay", value=detail[:300], inline=outcome == "success")
+        duration = f"{elapsed_ms / 1000:.1f} sn"
+        if stages:
+            duration += f"\n-# {format_stages(stages)}"
+        embed.add_field(name="Süre", value=duration, inline=True)
         embed.add_field(name="Dosya", value=f"{file_count} · {total_bytes / 1048576:.1f} MB", inline=True)
         author = getattr(message, "author", None)
         embed.set_footer(text=f"{getattr(author, 'name', '')} · {getattr(message.channel, 'id', '')}")

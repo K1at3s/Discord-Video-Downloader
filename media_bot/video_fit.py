@@ -8,6 +8,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from .trace import staged
+
 
 def _ffmpeg_slots() -> int:
     """Parallel ffmpeg jobs; default 2 keeps CPU/GPU usage as before."""
@@ -38,6 +40,7 @@ async def _command(*args: str, timeout: int) -> tuple[int, bytes]:
     return process.returncode or 0, stdout
 
 
+@staged("compress")
 async def fit_video(source: Path, target: Path, max_bytes: int, *,
                     force: bool = False, max_height: int = 720) -> bool:
     """Reencode only when needed; keep the result below the upload limit.

@@ -14,6 +14,7 @@ from .links import PostLink
 from .maintenance import MAINTENANCE
 from .request_gate import burst_refusal, unpack_result
 from .request_log import REQUESTS
+from .trace import current_stages, described, fail, traced
 
 LOG = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ class RetryView(discord.ui.View):
             if isinstance(child, discord.ui.Button):
                 child.disabled = disabled
 
+    @traced
     async def retry(self, interaction: discord.Interaction) -> None:
         if self._in_flight:
             return
@@ -103,8 +105,9 @@ class RetryView(discord.ui.View):
             detail = "forbidden"
         except discord.HTTPException as exc:
             detail = f"http:{exc.status}"
-        except Exception:
+        except Exception as exc:
             LOG.exception("Retry failed for %s", self.link.url)
+            fail(type(exc).__name__)
             detail = "exception"
         finally:
             self._in_flight = False
@@ -122,10 +125,11 @@ class RetryView(discord.ui.View):
                 platform=self.link.platform,
                 url=self.link.url,
                 outcome=outcome,
-                detail=detail,
+                detail=described(outcome, detail),
                 elapsed_ms=int((time.monotonic() - started) * 1000),
                 file_count=len(files),
                 bytes=total_bytes,
+                stages=current_stages(),
             )
             if pending_target is not None and record_id:
                 pending_target.request_id = record_id

@@ -42,6 +42,24 @@ def classify(detail: str | None) -> str:
     return "error_generic"
 
 
+_SHORT = {
+    "error_no_media": "medya yok",
+    "error_private": "gizli veya giriş gerekiyor",
+    "error_bot_check": "bot doğrulaması istendi",
+    "error_rate_limit": "kota doldu",
+    "error_timeout": "zaman aşımı",
+    "error_too_large": "dosya çok büyük",
+    "error_disk_space": "disk alanı az",
+    "error_not_found": "gönderi bulunamadı",
+    "error_unsupported": "desteklenmiyor",
+}
+
+
+def short_reason(detail: str | None) -> str:
+    """A few words for the request log; the user sees ``user_message`` instead."""
+    return _SHORT.get(classify(detail), "medya alınamadı")
+
+
 def _detail_suffix(detail: str | None) -> str:
     text = (detail or "").strip()
     if not text:

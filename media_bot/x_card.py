@@ -15,6 +15,7 @@ import httpx
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .http import shared_client
+from .trace import staged
 
 LOG = logging.getLogger(__name__)
 # X post metadata is needed twice for one delivery (card + direct download).
@@ -337,6 +338,7 @@ def _merge_post(base: dict | None, extra: dict | None) -> dict | None:
     return merged
 
 
+@staged("lookup")
 async def fetch_post(post_id: str, *, enrich_quotes: bool = True) -> dict | None:
     if not re.fullmatch(r"\d{5,25}", post_id):
         return None

@@ -15,6 +15,7 @@ from .direct_providers import _stream, allowed_media_url
 from .download import _run
 from .http import shared_client
 from .links import PostLink
+from .trace import staged
 
 API = "https://public.api.bsky.app/xrpc"
 ADULT_LABELS = {"porn", "sexual", "nudity", "graphic-media"}
@@ -104,6 +105,7 @@ async def _api_get(client: httpx.AsyncClient, method: str, params: dict) -> http
     return response
 
 
+@staged("lookup")
 async def fetch_bluesky_post(link: PostLink) -> BlueskyPost | None:
     match = re.fullmatch(r"https://bsky\.app/profile/([A-Za-z0-9.:-]+)/post/([A-Za-z0-9]+)", link.url)
     if not match:
@@ -111,7 +113,8 @@ async def fetch_bluesky_post(link: PostLink) -> BlueskyPost | None:
     actor, rkey = match.groups()
     timeout = httpx.Timeout(8, connect=4)
     async with shared_client(timeout=timeout, trust_env=False,
-                                 headers={"atproto-accept-labelers": MODERATION_DID}) as client:
+                                 headers={"atproto-accept-labelers": MODERATION_DID},
+                             retries=2) as client:
         profile_labels: list[dict] = []
         if actor.startswith("did:"):
             did = actor
@@ -156,6 +159,7 @@ def _variants(playlist_url: str, content: str) -> list[str]:
     return [url for _, url in sorted(ranked, reverse=True)]
 
 
+@staged("download")
 async def download_bluesky_media(post: BlueskyPost, folder: Path, max_bytes: int) -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
     indexed = list(enumerate(post.media, 1))

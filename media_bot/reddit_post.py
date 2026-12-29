@@ -13,10 +13,13 @@ import httpx
 from .http import shared_client
 from .links import PostLink, parse_link
 from .race import first_success
+from .trace import staged
 
 ARCTIC = "https://arctic-shift.photon-reddit.com"
 PULLPUSH = "https://api.pullpush.io/reddit/search/submission/"
-TIMEOUT = httpx.Timeout(8, connect=4)
+# Connections here either open within about a second or are dropped, so give up
+# early and reconnect: a longer wait would use up ARCHIVE_SECONDS.
+TIMEOUT = httpx.Timeout(8, connect=2)
 ARCHIVE_SECONDS = 6
 SHARE_LINK_SECONDS = 12
 USER_AGENT = "DiscordMediaBot/1.0 (public Reddit post text)"
@@ -82,6 +85,7 @@ def _archive_post(data: object, subreddit: str, post_id: str) -> RedditPost | No
     return None
 
 
+@staged("lookup")
 async def fetch_reddit_post(link: PostLink, title_hint: str | None = None) -> RedditPost | None:
     from .reddit_fallback import cached_post, fetch_fallback, resolve_bare_link, resolve_share_link
     headers = {"User-Agent": USER_AGENT}
@@ -108,7 +112,7 @@ async def fetch_reddit_post(link: PostLink, title_hint: str | None = None) -> Re
     if cached:
         return cached
     async with shared_client(timeout=TIMEOUT, follow_redirects=False,
-                                 trust_env=False, headers=headers) as client:
+                                 trust_env=False, headers=headers, retries=2) as client:
         async def archive(route: str) -> RedditPost | None:
             try:
                 if route == "arctic":

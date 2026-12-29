@@ -15,6 +15,7 @@ from . import i18n
 from .guild_settings import SETTINGS
 from .links import PostLink
 from .request_log import REQUESTS
+from .trace import current_stages, described, fail, traced
 
 LOG = logging.getLogger("media_bot.bot")
 OUTCOMES = {"success", "failure", "pending", "skipped"}
@@ -115,13 +116,15 @@ def record_request(message, link: PostLink, *, outcome: str, detail: str = "",
         platform=link.platform,
         url=link.url,
         outcome=outcome,
-        detail=detail,
+        detail=described(outcome, detail),
         elapsed_ms=int((time.monotonic() - started) * 1000),
         file_count=file_count,
         bytes=size,
+        stages=current_stages(),
     )
 
 
+@traced
 async def run_link(bot, message, link: PostLink, locale: str) -> Refusal | None:
     """Check, download and log one link that was not posted in chat."""
     started = time.monotonic()
@@ -135,6 +138,9 @@ async def run_link(bot, message, link: PostLink, locale: str) -> Refusal | None:
     result = Result("failure", [], "exception")
     try:
         result = unpack_result(await bot._handle_link(message, link))
+    except Exception as exc:
+        fail(type(exc).__name__)
+        raise
     finally:
         record_id = record_request(
             message, link, outcome=result.outcome, detail=result.detail, started=started,

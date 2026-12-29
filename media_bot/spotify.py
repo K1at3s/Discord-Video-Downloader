@@ -15,6 +15,7 @@ import httpx
 from .download import DownloadError
 from .http import shared_client
 from .links import PostLink
+from .trace import staged
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ def parse_track_page(html: str, *, is_episode: bool = False) -> SpotifyTrack | N
     return SpotifyTrack(title, artists, duration, is_episode)
 
 
+@staged("lookup")
 async def fetch_track(link: PostLink) -> SpotifyTrack:
     if not re.fullmatch(r"https://open\.spotify\.com/(track|episode)/[A-Za-z0-9]+", link.url):
         raise DownloadError("Spotify tekil parça veya bölüm bağlantısı gerekli.")
@@ -161,6 +163,7 @@ async def _search_entries(query: str) -> list:
     return entries if isinstance(entries, list) else []
 
 
+@staged("lookup")
 async def find_audio_source(track: SpotifyTrack) -> PostLink:
     # A heavily decorated query ("... episode official audio") can return zero
     # results even when the exact title is on YouTube, so fall back to simpler

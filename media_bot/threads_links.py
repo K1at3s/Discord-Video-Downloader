@@ -13,6 +13,7 @@ import httpx
 
 from .http import shared_client
 from .links import PostLink, parse_link
+from .trace import staged
 
 LOG = logging.getLogger(__name__)
 AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
@@ -117,6 +118,7 @@ def _threads_cookies(path: Path | None) -> httpx.Cookies | None:
     return cookies
 
 
+@staged("lookup")
 async def resolve_threads_link(link: PostLink, cookie_file: Path | None = None,
                                client: httpx.AsyncClient | None = None) -> PostLink | None:
     """Return the exact post behind a /share or /t link, if Threads reveals it."""

@@ -18,7 +18,7 @@ from . import i18n
 from .adult import channel_is_nsfw, istanbul_day
 from .discord_support import ThreadMessage, VIDEO_SUFFIXES
 from .download import DownloadError
-from .errors import user_message
+from .errors import short_reason, user_message
 from .guild_settings import QUALITY_CHOICES, SETTINGS
 from .highlight_state import highlight_id
 from .links import PostLink
@@ -27,6 +27,7 @@ from .metadata_fallback import Preview
 from .progress import ProgressReporter
 from .reddit_post import RedditPost
 from .retry_view import RetryView
+from .trace import fail, stage
 from .youtube_view import YoutubeChoiceView
 
 LOG = logging.getLogger("media_bot.bot")
@@ -44,11 +45,14 @@ async def reddit_refusal(bot, message, link: PostLink, post: RedditPost | None,
         LOG.warning("Reddit post %s passed by owner approval (maturity unverified)", link.post_id)
         adult = False
     if adult is None:
+        fail("+18 bilgisi yok" if post else "Reddit bilgisi alınamadı")
         return i18n.t("adult_unverified" if post else "reddit_lookup_failed", locale)
     if adult:
         if not channel_is_nsfw(message.channel):
+            fail("+18, kanal uygun değil")
             return i18n.t("adult_channel_only", locale)
         if not await bot.adult_quota.aclaim(message.author.id, istanbul_day()):
+            fail("+18 günlük sınırı")
             return i18n.t("adult_daily_limit", locale)
     return None
 
@@ -402,6 +406,7 @@ class LinkHandlersMixin:
                 except DownloadError as exc:
                     error = exc
                     media = []
+                    fail(short_reason(str(exc)))
                 except BaseException:
                     if caption_patch_task is None and not caption_task.done():
                         caption_task.cancel()
@@ -519,17 +524,21 @@ class LinkHandlersMixin:
             key = ("bluesky_rate_limit" if status == 429 else
                    "bluesky_not_found" if status in {400, 401, 403, 404} else
                    "bluesky_unavailable")
+            fail(f"Bluesky HTTP {status}" if status else f"Bluesky: {type(exc).__name__}")
             await self._reply(message, i18n.t(key, locale), view=B.source_button(link.url))
             return "failure", []
         if post is None:
+            fail("gönderi bulunamadı")
             await self._reply(message, i18n.t("bluesky_not_found", locale),
                               view=B.source_button(link.url))
             return "failure", []
         if post.adult:
             if not channel_is_nsfw(message.channel):
+                fail("+18, kanal uygun değil")
                 await self._reply(message, i18n.t("adult_channel_only", locale))
                 return "failure", []
             if not await self.adult_quota.aclaim(message.author.id, istanbul_day()):
+                fail("+18 günlük sınırı")
                 await self._reply(message, i18n.t("adult_daily_limit", locale))
                 return "failure", []
         spoiler = {"spoiler": True} if link.spoiler else {}
@@ -542,6 +551,7 @@ class LinkHandlersMixin:
                 media = []
             caption = post.caption
             if post.media and not media:
+                fail("medya indirilemedi")
                 caption += "\n\n" + i18n.t("media_not_downloaded", locale)
             chunks = B.display_chunks(caption) or [""]
             batches = list(attachment_batches(media)) or [[]]
@@ -641,10 +651,11 @@ class LinkHandlersMixin:
                 if cached is not None:
                     cards = await asyncio.to_thread(B.CARD_CACHE.copy_to, cached, Path(tmp) / "cards")
                 if not cards:
-                    cards = await asyncio.to_thread(
-                        B.render_reddit_cards, display_post, Path(tmp) / "cards",
-                        footer, preview_only=post is None,
-                    )
+                    with stage("card"):
+                        cards = await asyncio.to_thread(
+                            B.render_reddit_cards, display_post, Path(tmp) / "cards",
+                            footer, preview_only=post is None,
+                        )
                     if cards:
                         await asyncio.to_thread(
                             B.CARD_CACHE.put, "reddit", cache_key, cards, variant
@@ -678,7 +689,8 @@ class LinkHandlersMixin:
                     self.cobalt_url, self.cobalt_key, self.gallery_rs_path,
                     user_id=user_id, on_file=progress.on_file,
                 )
-            except DownloadError:
+            except DownloadError as exc:
+                fail(short_reason(str(exc)))
                 if pending_cards:
                     await send_gallery(pending_cards)
                 return ("success" if delivered_any else "failure"), media_files
@@ -724,6 +736,7 @@ class LinkHandlersMixin:
                 total_bytes = file.stat().st_size if file.is_file() else 0
                 return "success", [file], None, total_bytes, provider or ""
         except DownloadError as exc:
+            fail(str(exc) or type(exc).__name__)
             await self._reply(message, i18n.t("spotify_failed", locale, error=str(exc)),
                               view=B.source_button(link.url))
             return "failure", []
@@ -782,7 +795,8 @@ class LinkHandlersMixin:
                             if copied:
                                 card_path = copied[0]
                         if not card_path.is_file():
-                            await B.create_card(post, card_path, footer)
+                            with stage("card"):
+                                await B.create_card(post, card_path, footer)
                             if card_path.is_file():
                                 await asyncio.to_thread(
                                     B.CARD_CACHE.put, "x", link.post_id or link.url,
@@ -798,6 +812,7 @@ class LinkHandlersMixin:
 
                 if media_task is None:
                     if not card_sent:
+                        fail("kart hazırlanamadı")
                         ok = await self._send_x_fallback(
                             message, link, post, i18n.t("error_no_media", locale, platform="X"),
                             locale,
@@ -808,6 +823,7 @@ class LinkHandlersMixin:
                 try:
                     media, winner = await media_task
                 except DownloadError as exc:
+                    fail(short_reason(str(exc)))
                     if not card_sent:
                         ok = await self._send_x_fallback(
                             message, link, post,

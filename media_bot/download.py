@@ -33,6 +33,7 @@ from .provider_metrics import METRICS
 from .race import first_success
 from .sizes import estimate_reddit_media_bytes
 from .threads_links import highlight_post_link
+from .trace import attempt_failed, staged
 from .web_providers import download_web
 
 LOG = logging.getLogger(__name__)
@@ -373,6 +374,7 @@ async def _execute_provider(name: str, link: PostLink, target: Path, max_bytes: 
         return -1, "zaman aşımı"
 
 
+@staged("download")
 async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_file: Path | None = None,
                          cobalt_url: str | None = None, cobalt_key: str | None = None,
                          gallery_rs_path: Path | None = None, user_id: int | None = None,
@@ -500,6 +502,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
         if not BREAKERS.allow(name, link.platform):
             LOG.info("Skipping %s for %s during provider cooldown", name, link.platform)
             await asyncio.to_thread(METRICS.record, link.platform, name, "skipped", 0)
+            attempt_failed(name, "cooldown")
             failures.append(f"{name} (cooldown)")
             return None
         target = folder / name
@@ -608,12 +611,14 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                        "fault" if fault else "private" if error and looks_private(error) else
                        "no_media" if not error or error.strip().lower() in NO_MEDIA_RESULTS else "error")
             await asyncio.to_thread(METRICS.record, link.platform, name, outcome, int((time.monotonic() - started) * 1000))
+            attempt_failed(name, outcome, error)
             failures.append(name)
         except OSError as exc:
             BREAKERS.neutral(name, link.platform)
             reported = True
             await asyncio.to_thread(METRICS.record, link.platform, name, "unavailable", int((time.monotonic() - started) * 1000))
             LOG.warning("%s unavailable: %s", name, exc)
+            attempt_failed(name, "unavailable")
             failures.append(name)
         except Exception as exc:
             fault = provider_fault(exc)
@@ -635,6 +640,7 @@ async def download_media(link: PostLink, folder: Path, max_bytes: int, cookie_fi
                                     "fault" if fault else "error",
                                     int((time.monotonic() - started) * 1000))
             LOG.exception("Unexpected %s failure for %s", name, link.platform)
+            attempt_failed(name, "error", exc)
             failures.append(name)
         finally:
             if not reported:

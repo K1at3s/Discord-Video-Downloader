@@ -14,6 +14,7 @@ from .captions import display_chunks, fetch_caption
 from .download import DownloadError
 from .links import PostLink
 from .request_log import REQUESTS
+from .trace import current_stages, fail, traced
 from .youtube import download_youtube, fetch_youtube_meta, song_filename, video_height
 
 LOG = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ def status_view(title: str, detail: str) -> discord.ui.LayoutView:
     return view
 
 
+@traced
 async def deliver_youtube(bot, source_message, link: PostLink, choice: str,
                           upload_limit: int, *, request_id: int | None = None,
                           started: float | None = None) -> tuple[bool, list[Path], str]:
@@ -84,16 +86,19 @@ async def deliver_youtube(bot, source_message, link: PostLink, choice: str,
                 elapsed_ms=int((time.monotonic() - started) * 1000),
                 file_count=1,
                 bytes=file.stat().st_size if file.is_file() else 0,
+                stages=current_stages(),
             )
             LOG.info("YouTube choice %s delivered via %s", choice, provider)
             return True, files, delivered_label
     except (TimeoutError, DownloadError, discord.HTTPException, OSError) as exc:
         LOG.warning("YouTube choice %s failed: %s", choice, exc)
+        fail(f"{choice}: {str(exc) or type(exc).__name__}")
         REQUESTS.update(
             request_id,
             outcome="failure",
             detail=f"youtube:{choice}:{str(exc)[:180]}",
             elapsed_ms=int((time.monotonic() - started) * 1000),
+            stages=current_stages(),
         )
         return False, [], str(exc)
     finally:

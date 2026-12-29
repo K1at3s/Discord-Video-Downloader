@@ -29,6 +29,7 @@ from .media_cache import MEDIA_CACHE
 from .provider_metrics import METRICS
 from .race import first_success
 from .safety import ensure_public_url
+from .trace import staged
 from .video_fit import fit_video
 
 LOG = logging.getLogger(__name__)
@@ -466,6 +467,7 @@ async def video_height(path: Path) -> int | None:
         return None
 
 
+@staged("download")
 async def download_youtube(link: PostLink, folder: Path, choice: str, max_bytes: int,
                            cookie_file: Path | None, cobalt_url: str | None,
                            cobalt_key: str | None) -> tuple[Path, str]:
