@@ -178,7 +178,7 @@ docker compose -f cobalt.compose.yaml up -d
 
 Reddit gönderisi veya subreddit +18 işaretliyse bağlantı yalnızca **NSFW kanalda** veya o kanalın thread'inde işlenir. Kullanıcı başına **Türkiye saatine göre günde bir +18 işlem** hakkı vardır. Hak işlem başladığında tüketilir ve sayaç `DATABASE_PATH` içindeki SQLite dosyasında atomik tutulur; MongoDB sunucusu gerekmez.
 
-Reddit'in +18 durumu doğrulanamazsa bağlantı işlenmez. Bu denetim **Reddit'e özgüdür**; diğer platformlardaki işaretsiz yetişkin içeriğini güvenilir biçimde sınıflandırmaz.
+Reddit'in +18 durumu doğrulanamazsa bağlantı işlenmez. Aynı kanal kuralı ve günlük hak, Bluesky'da +18 etiketli gönderilere, X'te "hassas" işaretli gönderilere (alıntılanan gönderi dahil) uygulanır. X'in işareti haber veya savaş görüntülerinde de bulunabilir. X gönderisinin bilgisi hiç alınamazsa bağlantı yalnızca NSFW kanalda işlenir. İşaretlenmemiş yetişkin içeriği ve diğer platformlar sınıflandırılmaz.
 
 ## Kod haritası
 

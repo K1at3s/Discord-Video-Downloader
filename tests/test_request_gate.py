@@ -135,6 +135,16 @@ class Mp3Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self._reddit(None), (False, False))
         self.assertEqual(await self._reddit(self._post(False)), (True, True))
 
+    async def test_sensitive_x_audio_needs_an_nsfw_channel(self):
+        link = PostLink("x", "https://x.com/i/status/1", "1")
+        for post, nsfw, fetched in (({"text": "t", "sensitive": True}, False, False), (None, False, False),
+                                    ({"text": "t", "sensitive": True}, True, True),
+                                    ({"text": "t"}, False, True)):
+            with patch("media_bot.x_card.fetch_post", AsyncMock(return_value=post)), \
+                    patch("media_bot.download.download_media", AsyncMock(return_value=([], ""))) as download:
+                await send_mp3(make_bot(), make_interaction(nsfw=nsfw), link)
+            self.assertEqual(download.called, fetched)
+
     async def test_quota_and_channel_filter_apply(self):
         link = PostLink("x", "https://x.com/i/status/1", "1")
         for bot in (make_bot(user_quota=SimpleNamespace(aclaim=AsyncMock(return_value=DENY))),

@@ -370,6 +370,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "The Reddit post could not be looked up (connection problem or deleted post). "
               "Its maturity is unknown, so it was not shown; try again in a moment.",
     },
+    "x_unverified": {
+        "tr": "X gönderisinin bilgisi alınamadı. Silinmiş, gizli veya +18 olabilir; bu yüzden burada gösterilmedi. Biraz sonra tekrar deneyebilirsin.",
+        "en": "No information was available for this X post. It may be deleted, private or +18, so it was not shown here. You can try again shortly.",
+    },
     "adult_unverified": {
         "tr": "Reddit gönderisinin +18 durumu doğrulanamadı; güvenlik nedeniyle işlenmedi.",
         "en": "The Reddit post's +18 status could not be verified; it was not processed for safety.",

@@ -14,6 +14,7 @@ from media_bot.x_card import (
     _metric,
     _wrap,
     fetch_post,
+    is_sensitive,
     normalize_fxtwitter,
     normalize_syndication,
     normalize_vxtwitter,
@@ -90,6 +91,23 @@ class WrapTests(unittest.TestCase):
         with patch("media_bot.x_card.ImageFont.truetype", side_effect=OSError), \
                 patch("media_bot.x_card.ImageFont.load_default", return_value="default"):
             self.assertEqual(_font(20, bold=True), "default")
+
+
+class SensitiveTests(unittest.TestCase):
+    def test_flag_is_read_from_every_source_and_survives_a_merge(self):
+        raw = {"text": "t", "possibly_sensitive": True}
+        safe = normalize_fxtwitter({"text": "t"})
+        self.assertFalse(is_sensitive(safe))
+        for normalize in (normalize_vxtwitter, normalize_fxtwitter, normalize_syndication):
+            post = normalize(raw)
+            self.assertTrue(is_sensitive(post))
+            self.assertTrue(is_sensitive(_merge_post(safe, post)))
+            self.assertTrue(is_sensitive(_merge_post(post, safe)))
+
+    def test_sensitive_quote_counts(self):
+        self.assertTrue(is_sensitive(normalize_vxtwitter(
+            {"text": "t", "possibly_sensitive": False,
+             "qrt": {"text": "q", "possibly_sensitive": True}})))
 
 
 class VxTwitterTests(unittest.TestCase):

@@ -203,6 +203,7 @@ def normalize_vxtwitter(data: dict, *, include_quote: bool = True) -> dict | Non
         "likes": _first_metric(data.get("likes"), data.get("favorite_count")),
         "views": _first_metric(data.get("views"), data.get("view_count")),
         "media": {"all": media},
+        "sensitive": data.get("possibly_sensitive"),
         "reply_to": data.get("replyingToID") or data.get("in_reply_to_status_id_str") or data.get("in_reply_to_status_id"),
         "quote": normalize_vxtwitter(quote, include_quote=False) if include_quote and isinstance(quote, dict) else None,
     }
@@ -243,6 +244,7 @@ def normalize_syndication(data: dict, *, depth: int = 0) -> dict | None:
         "likes": _first_metric(data.get("favorite_count"), data.get("likes")),
         "views": _first_metric(data.get("view_count"), data.get("views"), data.get("ext_views")),
         "media": {"all": media},
+        "sensitive": data.get("possibly_sensitive"),
         "reply_to": data.get("in_reply_to_status_id_str") or data.get("in_reply_to_status_id"),
         "quote": normalize_syndication(quote, depth=depth + 1) if depth < 2 and isinstance(quote, dict) else None,
     }
@@ -299,9 +301,22 @@ def normalize_fxtwitter(data: dict, *, include_quote: bool = True) -> dict | Non
         "likes": _first_metric(data.get("likes"), data.get("favorite_count")),
         "views": _first_metric(data.get("views"), data.get("view_count")),
         "media": {"all": media},
+        "sensitive": data.get("possibly_sensitive"),
         "reply_to": data.get("replying_to_status") or data.get("in_reply_to_status_id_str"),
         "quote": normalize_fxtwitter(quote, include_quote=False) if include_quote and isinstance(quote, dict) else None,
     }
+
+
+def is_sensitive(post: dict) -> bool:
+    """True when X marks the post, or a post quoted on its card, as sensitive."""
+    node: object = post
+    for _ in range(3):
+        if not isinstance(node, dict):
+            return False
+        if node.get("sensitive") is True:
+            return True
+        node = node.get("quote")
+    return False
 
 
 def _merge_post(base: dict | None, extra: dict | None) -> dict | None:
@@ -330,6 +345,7 @@ def _merge_post(base: dict | None, extra: dict | None) -> dict | None:
         merged["media"] = {"all": extra_media}
     else:
         merged["media"] = base.get("media") or {"all": []}
+    merged["sensitive"] = base.get("sensitive") is True or extra.get("sensitive") is True
     base_quote = base.get("quote") if isinstance(base.get("quote"), dict) else None
     extra_quote = extra.get("quote") if isinstance(extra.get("quote"), dict) else None
     merged_quote = _merge_post(base_quote, extra_quote)

@@ -23,13 +23,14 @@ AUDIO_SOURCES = {".mp3", ".mp4", ".mov", ".webm", ".m4v", ".m4a"}
 async def send_mp3(bot, interaction: discord.Interaction, link: PostLink, *,
                    audio_name: str | None = None) -> None:
     """Answer ``interaction`` with the audio of ``link``."""
-    from .bot_link_handlers_mixin import reddit_refusal
+    from .bot_link_handlers_mixin import reddit_refusal, x_refusal
     from .discord_support import InteractionMessage, source_button, upload_limit
     from .download import DownloadError, download_media
     from .errors import short_reason
     from .links import parse_link
     from .reddit_post import fetch_reddit_post
     from .video_fit import extract_audio_mp3
+    from .x_card import fetch_post
     from .youtube import download_youtube
 
     started = time.monotonic()
@@ -73,6 +74,12 @@ async def send_mp3(bot, interaction: discord.Interaction, link: PostLink, *,
                     await interaction.followup.send(text, ephemeral=True)
                     return
                 link = (parse_link(post.url) if post else None) or link
+            elif link.platform == "x":
+                post = await fetch_post(link.post_id or "")
+                text = await x_refusal(bot, message, post, locale)
+                if text:
+                    await interaction.followup.send(text, ephemeral=True)
+                    return
             limit = upload_limit(interaction, bot.upload_bytes)
             with tempfile.TemporaryDirectory(prefix="discord-mp3-") as tmp:
                 folder = Path(tmp)

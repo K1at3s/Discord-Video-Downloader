@@ -28,6 +28,7 @@ from .progress import ProgressReporter
 from .reddit_post import RedditPost
 from .retry_view import RetryView
 from .trace import fail, stage
+from .x_card import is_sensitive
 from .youtube_view import YoutubeChoiceView
 
 LOG = logging.getLogger("media_bot.bot")
@@ -47,14 +48,32 @@ async def reddit_refusal(bot, message, link: PostLink, post: RedditPost | None,
     if adult is None:
         fail("+18 bilgisi yok" if post else "Reddit bilgisi alınamadı")
         return i18n.t("adult_unverified" if post else "reddit_lookup_failed", locale)
-    if adult:
-        if not channel_is_nsfw(message.channel):
-            fail("+18, kanal uygun değil")
-            return i18n.t("adult_channel_only", locale)
-        if not await bot.adult_quota.aclaim(message.author.id, istanbul_day()):
-            fail("+18 günlük sınırı")
-            return i18n.t("adult_daily_limit", locale)
+    return await adult_refusal(bot, message, locale) if adult else None
+
+
+async def adult_refusal(bot, message, locale: str) -> str | None:
+    """Apply the channel rule and the daily allowance to a +18 post."""
+    if not channel_is_nsfw(message.channel):
+        fail("+18, kanal uygun değil")
+        return i18n.t("adult_channel_only", locale)
+    if not await bot.adult_quota.aclaim(message.author.id, istanbul_day()):
+        fail("+18 günlük sınırı")
+        return i18n.t("adult_daily_limit", locale)
     return None
+
+
+async def x_refusal(bot, message, post: dict | None, locale: str) -> str | None:
+    """Why an X post may not be shown here, or ``None`` when it may.
+
+    FxTwitter answers 404 for sensitive posts, so a post nobody could describe
+    may well be one: the media routes could still fetch it.
+    """
+    if post is None:
+        if channel_is_nsfw(getattr(message, "channel", None)):
+            return None
+        fail("X bilgisi alınamadı")
+        return i18n.t("x_unverified", locale)
+    return await adult_refusal(bot, message, locale) if is_sensitive(post) else None
 
 
 class LinkHandlersMixin:
@@ -533,13 +552,9 @@ class LinkHandlersMixin:
                               view=B.source_button(link.url))
             return "failure", []
         if post.adult:
-            if not channel_is_nsfw(message.channel):
-                fail("+18, kanal uygun değil")
-                await self._reply(message, i18n.t("adult_channel_only", locale))
-                return "failure", []
-            if not await self.adult_quota.aclaim(message.author.id, istanbul_day()):
-                fail("+18 günlük sınırı")
-                await self._reply(message, i18n.t("adult_daily_limit", locale))
+            refusal = await adult_refusal(self, message, locale)
+            if refusal:
+                await self._reply(message, refusal)
                 return "failure", []
         spoiler = {"spoiler": True} if link.spoiler else {}
         with tempfile.TemporaryDirectory(prefix="discord-bluesky-") as tmp:
@@ -760,10 +775,16 @@ class LinkHandlersMixin:
             estimate_task: asyncio.Task | None = None
             try:
                 post = await B.fetch_post(link.post_id or "")
+                refusal = await x_refusal(self, message, post, locale)
             except BaseException:
                 media_task.cancel()
                 await asyncio.gather(media_task, return_exceptions=True)
                 raise
+            if refusal:
+                media_task.cancel()
+                await asyncio.gather(media_task, return_exceptions=True)
+                await self._reply(message, refusal)
+                return "failure", []
             if post is not None and not B._has_media(post):
                 media_task.cancel()
                 await asyncio.gather(media_task, return_exceptions=True)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- X posts marked sensitive (or quoting one) follow the +18 rule: NSFW channels only, within the shared daily allowance, for links and `/mp3`. A post whose details cannot be fetched is only processed in NSFW channels.
 - Failed requests now record why: the reason and what each provider answered ("engellendi", "zaman aşımı", "medya yok") appear in `!hatalar`, the log channel and the request log. A post delivered without its media is marked "medyasız".
 - Request time is split into stages (lookup, download, compression, card, upload), shown in the log channel, `/platform` and the exports.
 - Fixed: a provider that could not be reached was counted as "this post has no media", so its cooldown never started.
